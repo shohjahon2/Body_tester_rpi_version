@@ -87,7 +87,7 @@ class BPReader:
 
 
 def main():
-    PORT = "/dev/ttyAMA2"
+    PORT = "/dev/ttyAMA3"  # J13, UART3
     BAUD = 4800
 
     bp = BPReader(PORT, BAUD)

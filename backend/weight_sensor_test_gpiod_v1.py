@@ -2,11 +2,11 @@ import gpiod
 import time
 
 # Pinlarni belgilash (BCM raqamlari)
-DAT_PIN = 27
-CLK_PIN = 17
+DAT_PIN = 3   # J19
+CLK_PIN = 2   # J19
 
-# GPIO chipini ochish (Pi 5 da odatda gpiochip4)
-chip = gpiod.Chip('gpiochip4')
+# GPIO chipini ochish (CM5: gpiochip0 = RP1)
+chip = gpiod.Chip('/dev/gpiochip0')
 
 # Pinlarni sozlash
 dat_line = chip.get_line(DAT_PIN)

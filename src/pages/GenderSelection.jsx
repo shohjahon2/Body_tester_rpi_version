@@ -22,6 +22,11 @@ const GenderSelection = () => {
     } catch (err) {
       console.warn('Sessiyani boshlab bo\'lmadi:', err);
     }
+    // Oldingi bemor "Bosh sahifa"ni bosmay ketgan bo'lsa, uning qiymatlari
+    // keyingi bemorning chekiga tushmasin.
+    ['temperature', 'weight', 'height', 'oxygen',
+     'bloodPressureSystolic', 'bloodPressureDiastolic', 'pulse']
+      .forEach(key => localStorage.removeItem(key));
 
     // Check if we're in "all measurements" mode
     const isAllMeasurementsMode = localStorage.getItem('isAllMeasurementsMode') === 'true';

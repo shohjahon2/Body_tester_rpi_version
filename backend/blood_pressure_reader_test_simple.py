@@ -18,7 +18,7 @@ def parse_bp(data):
         return data[:42]
 
 def main():
-    ser = serial.Serial("/dev/ttyAMA2", 4800, timeout=0.1)
+    ser = serial.Serial("/dev/ttyAMA3", 4800, timeout=0.1)
     print(" '1' + Enter -> Старт | Ctrl+C -> Выход")
 
     try:

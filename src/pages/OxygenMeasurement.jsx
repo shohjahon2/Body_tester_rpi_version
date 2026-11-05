@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import Button from '../components/Button';
 import '../styles/pages/_oxygen-measurement.scss';
+
+const SHOW_RESULT_MS = 3000; // natija ko'rsatilgach, keyingi sahifagacha
 
 const OxygenMeasurement = () => {
   const navigate = useNavigate();
@@ -78,10 +79,18 @@ const OxygenMeasurement = () => {
     };
   }, []);
 
+  // Natija chiqqach 3 soniya ko'rsatib, avtomatik keyingi sahifaga o'tiladi
+  useEffect(() => {
+    if (!isCompleted) return undefined;
+    const timer = setTimeout(handleFinish, SHOW_RESULT_MS);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isCompleted]);
+
   const handleFinish = () => {
     if (!isCompleted) return;
     localStorage.setItem('oxygen', oxygen);
-    
+
     const isAllMeasurementsMode = localStorage.getItem('isAllMeasurementsMode') === 'true';
     if (isAllMeasurementsMode) {
       const measurementQueue = JSON.parse(localStorage.getItem('measurementQueue') || '[]');
@@ -158,14 +167,6 @@ const OxygenMeasurement = () => {
               className="oxygen-measurement__image" 
             />
           </div>
-
-          {isCompleted && (
-            <div className="oxygen-measurement__button-wrapper">
-              <Button onClick={handleFinish} className="oxygen-measurement__button">
-                Tugatish
-              </Button>
-            </div>
-          )}
         </div>
       </div>
     </div>

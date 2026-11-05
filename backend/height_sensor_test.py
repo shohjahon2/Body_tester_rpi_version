@@ -4,7 +4,7 @@ import time
 
 # Portni aniqlab oling: /dev/ttyS0 yoki /dev/ttyAMA0
 # ls -l /dev/serial0 buyrug'i natijasiga qarab o'zgartiring
-SERIAL_PORT = '/dev/ttyAMA0' 
+SERIAL_PORT = '/dev/ttyAMA2'  # J10, UART2
 BAUD_RATE = 9600
 
 try:

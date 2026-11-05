@@ -3,8 +3,8 @@ from hx711_weight_sensor import HX711  # Импортируем класс из 
 import time
 
 # Создаем объект
-# Указываем пины: DAT=27, CLK=17
-hx = HX711(dat_pin=27, clk_pin=17, factor=14950.0)
+# J19: DAT=GPIO3, CLK=GPIO2
+hx = HX711(dat_pin=3, clk_pin=2, factor=14950.0)
 
 # Выполняем тарирование (обнуление веса при старте)
 print("Настройка весов...")

@@ -38,6 +38,12 @@ syncs patients/measurements with the Bodytester clinic cloud API.
   automatically if the clinic backend is unreachable
 - **Responsive, kiosk-oriented UI**
 
+## 🔧 Hardware
+
+Kiosk runs on a Raspberry Pi Compute Module 5 with the custom **CM5IO**
+board. Which sensor goes to which connector, pin order, GPIO map, power
+and `config.txt` setup: **[PLATA.md](PLATA.md)**.
+
 ## 📁 Project Structure
 
 ```

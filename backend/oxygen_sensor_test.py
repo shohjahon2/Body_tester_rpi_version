@@ -3,7 +3,7 @@ import time
 import numpy as np
 
 ADDR = 0x57
-bus = SMBus(1)
+bus = SMBus(1)  # J8: I2C1, SDA GPIO10 / SCL GPIO11 (dtoverlay=i2c1-pi5,pins_10_11)
 
 FINGER_THRESHOLD = 5000
 

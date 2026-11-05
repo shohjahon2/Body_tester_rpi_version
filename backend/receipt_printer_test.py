@@ -3,7 +3,7 @@ import time
 from gpiozero import OutputDevice
 
 # UART sozlamalari (HS-EC58 uchun 9600 yoki 38400 ni sinab ko'ring)
-uart = serial.Serial("/dev/ttyACM0", baudrate=9600, timeout=1)
+uart = serial.Serial("/dev/ttyAMA4", baudrate=9600, timeout=1)
 
 # --- LOGO MA'LUMOTLARI ---
 # Bu yerga .h faylingizdagi qavs ichidagi barcha sonlarni qo'ying

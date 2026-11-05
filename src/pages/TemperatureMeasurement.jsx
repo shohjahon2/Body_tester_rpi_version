@@ -1,58 +1,36 @@
-import React, { useState, useEffect } from 'react'; // Добавили useEffect
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../components/Button';
 import '../styles/pages/_temperature-measurement.scss';
 
+const API_BASE_URL = 'http://localhost:8000';
+const PREPARE_SECONDS = 5;   // peshonani datchikka tutish uchun vaqt
+const SAMPLES = 10;          // backend TEMP_SAMPLES bilan bir xil
+const SAMPLE_MS = 300;       // backend TEMP_INTERVAL bilan bir xil
+const SHOW_RESULT_MS = 3000; // natija ko'rsatilgach, keyingi sahifagacha
+
+// Bosqichlar: prepare (5 s sanoq) -> measuring (10 ta o'lchov) -> done -> avtomatik o'tish
+//                                                              \-> error (qayta urinish)
 const TemperatureMeasurement = () => {
   const navigate = useNavigate();
-  const [temperature, setTemperature] = useState('');
+  const [phase, setPhase] = useState('prepare');
+  const [countdown, setCountdown] = useState(PREPARE_SECONDS);
+  const [progress, setProgress] = useState(0);
+  const [temperature, setTemperature] = useState(null);
+  const [attempt, setAttempt] = useState(0); // "Qayta o'lchash" bosilganda oshadi
 
-  // --- ИНТЕГРАЦИЯ С BACKEND ---
-  useEffect(() => {
-    // Функция для получения данных с Raspberry Pi
-    const fetchTemperature = async () => {
-      try {
-        // Замени localhost на IP адрес твоей Raspberry, если заходишь с другого устройства
-        const response = await fetch('http://localhost:8000/temperature');
-        const data = await response.json();
-        
-        if (data.temperature && data.temperature > 0) {
-          // Если датчик выдает температуру (например, > 30°C), фиксируем её
-          setTemperature(data.temperature.toString());
-        }
-      } catch (error) {
-        console.error("Ошибка подключения к датчику:", error);
-      }
-    };
-
-    // Запускаем опрос каждые 1000 мс (1 секунда)
-    const interval = setInterval(fetchTemperature, 1000);
-
-    // Очистка интервала при закрытии страницы
-    return () => clearInterval(interval);
-  }, []);
-  // --- КОНЕЦ ИНТЕГРАЦИИ ---
-
-  const handleTemperatureChange = (e) => {
-    const value = e.target.value;
-    if (value === '' || /^\d*\.?\d*$/.test(value)) {
-      setTemperature(value);
-    }
-  };
-
-  const handleFinish = () => {
-    localStorage.setItem('temperature', temperature);
+  const goNext = useCallback((value) => {
+    localStorage.setItem('temperature', value);
     const isAllMeasurementsMode = localStorage.getItem('isAllMeasurementsMode') === 'true';
-    
+
     if (isAllMeasurementsMode) {
       const measurementQueue = JSON.parse(localStorage.getItem('measurementQueue') || '[]');
       const currentIndex = parseInt(localStorage.getItem('currentMeasurementIndex') || '0');
       const nextIndex = currentIndex + 1;
-      
+
       if (nextIndex < measurementQueue.length) {
         localStorage.setItem('currentMeasurementIndex', nextIndex.toString());
-        const nextMeasurement = measurementQueue[nextIndex];
-        navigate(`/measurement/${nextMeasurement}`);
+        navigate(`/measurement/${measurementQueue[nextIndex]}`);
       } else {
         localStorage.removeItem('measurementQueue');
         localStorage.removeItem('currentMeasurementIndex');
@@ -62,9 +40,60 @@ const TemperatureMeasurement = () => {
     } else {
       navigate('/success');
     }
-  };
+  }, [navigate]);
 
-  const hasTemperature = temperature !== '' && parseFloat(temperature) > 0;
+  useEffect(() => {
+    let cancelled = false;
+    const timers = [];
+
+    setPhase('prepare');
+    setCountdown(PREPARE_SECONDS);
+    setProgress(0);
+    setTemperature(null);
+
+    // 1) 5 soniyalik teskari sanoq
+    for (let s = 1; s <= PREPARE_SECONDS; s++) {
+      timers.push(setTimeout(() => !cancelled && setCountdown(PREPARE_SECONDS - s), s * 1000));
+    }
+
+    // 2) 10 ta o'lchov — o'rtachani backend hisoblaydi (~3 s)
+    timers.push(setTimeout(async () => {
+      if (cancelled) return;
+      setPhase('measuring');
+      const tick = setInterval(() => setProgress((p) => Math.min(p + 1, SAMPLES - 1)), SAMPLE_MS);
+      timers.push(tick);
+      try {
+        const res = await fetch(`${API_BASE_URL}/temperature/measure`);
+        const data = await res.json();
+        clearInterval(tick);
+        if (cancelled) return;
+        if (!res.ok || !(data.temperature > 0)) throw new Error(data.detail || 'xato');
+
+        // 3) Natija, so'ng avtomatik o'tish
+        const value = data.temperature.toFixed(1);
+        setProgress(SAMPLES);
+        setTemperature(value);
+        setPhase('done');
+        timers.push(setTimeout(() => !cancelled && goNext(value), SHOW_RESULT_MS));
+      } catch (err) {
+        clearInterval(tick);
+        console.error('Harorat o\'lchanmadi:', err);
+        if (!cancelled) setPhase('error');
+      }
+    }, PREPARE_SECONDS * 1000));
+
+    return () => {
+      cancelled = true;
+      timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
+    };
+  }, [attempt, goNext]);
+
+  const status = {
+    prepare: `O'lchash ${countdown} soniyadan keyin boshlanadi`,
+    measuring: `O'lchanmoqda… ${progress}/${SAMPLES}`,
+    done: `${SAMPLES} ta o'lchovning o'rtachasi`,
+    error: "Datchikdan o'qib bo'lmadi",
+  }[phase];
 
   return (
     <div className="temperature-measurement">
@@ -77,42 +106,47 @@ const TemperatureMeasurement = () => {
           </div>
 
           <div className="temperature-measurement__display">
-            <div className="temperature-measurement__display-box">
+            <div className={`temperature-measurement__display-box is-${phase}`}>
               <h3 className="temperature-measurement__display-title">Tana harorati</h3>
               <div className="temperature-measurement__display-content">
-                <img 
-                  src="/assets/icons/temperature_b.svg" 
-                  alt="Temperature" 
+                <img
+                  src="/assets/icons/temperature_b.svg"
+                  alt="Temperature"
                   className="temperature-measurement__display-icon"
                 />
-                <input
-                  type="text"
-                  className="temperature-measurement__display-value"
-                  value={temperature}
-                  onChange={handleTemperatureChange}
-                  placeholder="--"
-                  inputMode="decimal"
-                />
+                <span className="temperature-measurement__display-value" aria-live="polite">
+                  {temperature ?? '--'}
+                </span>
                 <span className="temperature-measurement__display-unit">°C</span>
+              </div>
+              <p className="temperature-measurement__status">{status}</p>
+              <div className="temperature-measurement__progress" aria-hidden="true">
+                <span
+                  style={{
+                    width: phase === 'prepare'
+                      ? `${((PREPARE_SECONDS - countdown) / PREPARE_SECONDS) * 100}%`
+                      : `${(progress / SAMPLES) * 100}%`,
+                  }}
+                />
               </div>
             </div>
           </div>
 
           <div className="temperature-measurement__illustration">
-            <img 
-              src="/assets/imgs/temperature.webp" 
-              alt="Temperature measurement" 
+            <img
+              src="/assets/imgs/temperature.webp"
+              alt="Temperature measurement"
               className="temperature-measurement__image"
             />
           </div>
 
-          {hasTemperature && (
+          {phase === 'error' && (
             <div className="temperature-measurement__button-wrapper">
-              <Button 
-                onClick={handleFinish} 
+              <Button
+                onClick={() => setAttempt((a) => a + 1)}
                 className="temperature-measurement__button"
               >
-                Tugatish
+                Qayta o'lchash
               </Button>
             </div>
           )}

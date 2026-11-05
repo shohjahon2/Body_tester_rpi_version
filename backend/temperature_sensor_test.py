@@ -3,7 +3,7 @@ import time
 
 # MLX90614 ning standart manzili 0x5a
 address = 0x5a
-bus = SMBus(1) # Raspberry Pi 5-da I2C-1 ishlatiladi
+bus = SMBus(3)  # J6: I2C3, SDA GPIO6 / SCL GPIO7 (dtoverlay=i2c3-pi5)
 
 def read_temp(reg):
     # I2C orqali 2 bayt ma'lumot o'qish

@@ -56,6 +56,26 @@ const Success = () => {
     console.log('To\'liq ma\'lumotlar:', JSON.stringify(allData, null, 2));
     console.log('========================================');
 
+    // Chek (J16 printer): faqat shu sessiyada o'lchangan ko'rsatkichlar.
+    // Takroriy chaqiruvni (StrictMode, sahifani yangilash) backend o'zi o'tkazib yuboradi.
+    fetch('http://localhost:8000/print-receipt', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        temperature,
+        weight,
+        height,
+        oxygen,
+        blood_pressure: (bloodPressureSystolic && bloodPressureDiastolic)
+          ? `${bloodPressureSystolic}/${bloodPressureDiastolic}`
+          : null,
+        pulse,
+      }),
+    })
+      .then(res => res.json())
+      .then(result => console.log('Chek:', result))
+      .catch(err => console.warn('Chekni chiqarib bo\'lmadi:', err));
+
     // Kiosk API: agar bemor identify/enroll orqali aniqlangan bo'lsa,
     // yig'ilgan o'lchovlarni clinic backendga yuborish.
     const patientId = localStorage.getItem('patientId');

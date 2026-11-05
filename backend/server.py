@@ -16,10 +16,12 @@ from pydantic import BaseModel
 from smbus2 import SMBus
 from collections import deque
 from hx711_weight_sensor import HX711
+from bill_acceptor import BillAcceptor
 
 import bodytester_api as bt
 import face_cache
 import face_recognition
+import receipt_printer
 
 
 def _load_dotenv():
@@ -45,6 +47,24 @@ logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bodytester.server")
 
+# --- PINLAR (CM5IO plata, plata/CM5_GPIO.kicad_sch) ---
+# Bo'y      J10  UART2  GPIO4 TX / GPIO5 RX   -> /dev/ttyAMA2  (dtoverlay=uart2)
+# Bosim     J13  UART3  GPIO8 TX / GPIO9 RX   -> /dev/ttyAMA3  (dtoverlay=uart3)
+# Printer   J16  UART4  GPIO12 TX / GPIO13 RX -> /dev/ttyAMA4  (dtoverlay=uart4)
+# Vazn      J19  HX711  CLK GPIO2, DAT GPIO3  -> /dev/gpiochip0
+# Harorat   J6   I2C3   SDA GPIO6, SCL GPIO7  -> /dev/i2c-3    (dtoverlay=i2c3-pi5)
+# SpO2      J8   I2C1   SDA GPIO10, SCL GPIO11 -> /dev/i2c-1   (dtoverlay=i2c1-pi5,pins_10_11)
+# NV10      J18  PC817 orqali GPIO15 (ichki pull-up)            -> bill_acceptor.py
+# To'liq sxema: PLATA.md
+# DIQQAT: dtparam=i2c_arm=on YOQILMASIN — u I2C1 ni GPIO2/3 ga qo'yadi, u yerda HX711.
+HEIGHT_PORT = "/dev/ttyAMA2"
+BP_PORT = "/dev/ttyAMA3"
+HX711_CHIP = "/dev/gpiochip0"
+HX711_DAT = 3
+HX711_CLK = 2
+I2C_TEMP_BUS = 3
+I2C_OX_BUS = 1
+
 # --- НАСТРОЙКИ ---
 MAX_DISTANCE = 2000
 ADDR_OX = 0x57
@@ -62,19 +82,41 @@ spo2_history = deque(maxlen=10)
 last_valid_spo2 = "--"
 
 # --- ИНИЦИАЛИЗАЦИЯ ОБОРУДОВАНИЯ ---
+# Har bir qurilma alohida: bittasi ochilmasa, qolganlari ishlayveradi.
+ser_height = ser_bp = hx = None
 try:
-    # Рост (AMA0)
-    ser_height = serial.Serial('/dev/ttyAMA0', 9600, timeout=1)
-    # Давление (AMA2)
-    ser_bp = serial.Serial("/dev/ttyAMA2", 4800, timeout=0.1)
-    # Весы
-    hx = HX711(dat_pin=27, clk_pin=17, factor=14950.0)
-    hx.tare()
-    # I2C (Температура и Кислород)
-    bus = SMBus(1)
-    print("✅ Все оборудование готово")
+    ser_height = serial.Serial(HEIGHT_PORT, 9600, timeout=1)   # Рост (J10)
+    print("✅ Bo'y o'lchagich porti ochildi")
 except Exception as e:
-    print(f"❌ Ошибка инициализации: {e}")
+    print(f"❌ Bo'y o'lchagich ({HEIGHT_PORT}): {e}")
+try:
+    ser_bp = serial.Serial(BP_PORT, 4800, timeout=0.1)          # Давление (J13)
+    print("✅ Tonometr porti ochildi")
+except Exception as e:
+    print(f"❌ Tonometr ({BP_PORT}): {e}")
+try:
+    hx = HX711(dat_pin=HX711_DAT, clk_pin=HX711_CLK, chip_path=HX711_CHIP, factor=14950.0)  # Весы (J19)
+    hx.tare()
+    print("✅ Tarozi tayyor")
+except Exception as e:
+    print(f"❌ Tarozi (HX711): {e}")
+
+# Kupyura qabul qiluvchi (J18, GPIO15)
+try:
+    bills = BillAcceptor()
+except Exception as e:
+    bills = None
+    print(f"❌ NV10 (GPIO15): {e}")
+
+# I2C: harorat (J6) va kislorod (J8) alohida shinalarda
+try:
+    bus_temp = SMBus(I2C_TEMP_BUS)
+except Exception as e:
+    print(f"❌ I2C-{I2C_TEMP_BUS} (harorat): {e}")
+try:
+    bus_ox = SMBus(I2C_OX_BUS)
+except Exception as e:
+    print(f"❌ I2C-{I2C_OX_BUS} (SpO2): {e}")
 
 app = FastAPI()
 
@@ -131,61 +173,72 @@ else:
 
 
 # --- ЛОГИКА ДАВЛЕНИЯ (ФОНОВЫЙ ПОТОК) ---
+#
+# UN300C kadrlari STX(0x02) ... ETX(0x03) orasida keladi (haqiqiy yozuvdan):
+#   "143C0S3"                                  — manjetadagi joriy bosim
+#   "999"                                      — o'lchov tugadi -> 18;;DF so'raladi
+#   "S1;A0;C00;M03;P116083096;R072;T    ;;01"  — natija
+#      P: SYS(3) DIA(3) MAP(3), R: puls, M: holat kodi (00/03 = norma)
+# Natija kadri 2 bo'lakda keladi, shuning uchun ETX gacha buferda yig'iladi.
 
-# --- ИСПРАВЛЕННАЯ ЛОГИКА ДАВЛЕНИЯ (1:1 КАК В РАБОЧЕМ СКРИПТЕ) ---
+BP_OK_CODES = {"00", "03"}
+
+
+def parse_bp_result(text):
+    """'S...;M03;P116083096;R072;...' -> (sys, dia, pulse, code) yoki None."""
+    fields = {}
+    for part in text.split(";"):
+        if part:
+            fields.setdefault(part[0], part[1:])
+    p, r = fields.get("P", ""), fields.get("R", "").strip()
+    if len(p) < 6 or not p[:6].isdigit() or not r.isdigit():
+        return None
+    return int(p[0:3]), int(p[3:6]), int(r), fields.get("M", "")[:2]
+
+
+def handle_bp_frame(text):
+    global bp_cache
+    if text.startswith("999"):
+        ser_bp.write(CMDS['stat'])
+        return
+    if not (text.startswith("S") and ";P" in text):
+        return  # manjeta bosimi va boshqa kadrlar
+    parsed = parse_bp_result(text)
+    if parsed is None:
+        print(f"⚠️ Tonometr natijasini o'qib bo'lmadi: {text!r}")
+        return
+    sys_val, dia, pulse, code = parsed
+    if code not in BP_OK_CODES:
+        print(f"⚠️ Tonometr xato kodi M{code}: {text!r}")
+        return
+    bp_cache = {"systolic": str(sys_val), "diastolic": str(dia), "pulse": str(pulse)}
+    print(f"✅ ДАННЫЕ ПОЛУЧЕНЫ: {bp_cache}")
+
+    # BODYTESTER: joriy bemor sessiyasiga
+    session.put("systolic_bp", bp_cache["systolic"])
+    session.put("diastolic_bp", bp_cache["diastolic"])
+    session.put("heart_rate", bp_cache["pulse"])
+
 
 def bp_background_listener():
-    """Фоновый поток, полностью повторяющий логику BPReader"""
-    global bp_cache, raw_accumulator
-    print("👂 Слушатель тонометра (Arduino-style) запущен...")
-
+    print("👂 Слушатель тонометра запущен...")
+    buf = bytearray()
     while True:
         try:
-            if ser_bp.in_waiting > 0:
-                incoming = bytearray()
-                # Читаем все доступные байты с микро-задержкой, как в рабочем скрипте
-                while ser_bp.in_waiting > 0:
-                    b = ser_bp.read(1)
-                    if not b:
-                        break
-                    incoming += b
-                    time.sleep(0.002) # Важно! Это склеивает пакет
-
-                if len(incoming) > 0:
-                    # Проверка на символ '9' (код 57) для подтверждения статуса
-                    if incoming[-3] == 57 if len(incoming) >= 3 else False:
-                        ser_bp.write(CMDS['stat'])
-
-                    # Декодируем и обрабатываем
-                    s = incoming.decode("ascii", errors="ignore").strip()
-
-                    # Если длина совпадает с форматом тонометра (41 символ)
-                    if len(s) == 41:
-                        try:
-                            dia = s[16:19].strip()
-                            sys_val = s[19:22].strip()
-                            pulse = s[27:30].strip()
-
-                            if dia.isdigit() and sys_val.isdigit():
-                                bp_cache = {
-                                    "systolic": str(int(sys_val)),
-                                    "diastolic": str(int(dia)),
-                                    "pulse": str(int(pulse))
-                                }
-                                print(f"✅ ДАННЫЕ ПОЛУЧЕНЫ: {bp_cache}")
-
-                                # BODYTESTER: joriy bemor sessiyasiga
-                                session.put("systolic_bp", bp_cache["systolic"])
-                                session.put("diastolic_bp", bp_cache["diastolic"])
-                                session.put("heart_rate", bp_cache["pulse"])
-                        except Exception as e:
-                            print(f"Ошибка парсинга: {e}")
-                    else:
-                        # Если пакет не полный, можно глянуть в консоль (для отладки)
-                        # print(f"Raw packet (len {len(s)}): {s}")
-                        pass
-
-            time.sleep(0.01)
+            chunk = ser_bp.read(ser_bp.in_waiting or 1)
+            if not chunk:
+                continue
+            buf += chunk
+            while b"\x03" in buf:
+                end = buf.index(b"\x03")
+                frame = bytes(buf[:end])
+                del buf[:end + 1]
+                start = frame.rfind(b"\x02")
+                if start == -1:
+                    continue  # boshi yo'qolgan kadr
+                handle_bp_frame(frame[start + 1:].decode("ascii", "ignore").strip())
+            if len(buf) > 512:
+                del buf[:-64]  # ETX kelmasa bufer cheksiz o'smasin
         except Exception as e:
             print(f"BP Thread Error: {e}")
             time.sleep(1)
@@ -194,9 +247,11 @@ def bp_background_listener():
 async def startup_event():
     print("🚀 Запуск фоновых потоков...")
     # Запуск потока давления
-    threading.Thread(target=bp_background_listener, daemon=True).start()
+    if ser_bp is not None:
+        threading.Thread(target=bp_background_listener, daemon=True).start()
     # Запуск потока роста
-    threading.Thread(target=height_background_listener, daemon=True).start()
+    if ser_height is not None:
+        threading.Thread(target=height_background_listener, daemon=True).start()
     # BODYTESTER: yuborilmagan o'lchovlarni internet qaytganda yuborish
     if measurement_queue is not None:
         measurement_queue.start_worker(interval=30)
@@ -303,16 +358,53 @@ def get_height_api():
 
 
 
+def read_object_temp():
+    """MLX90614 obyekt harorati (°C). I2C xatosida istisno ko'taradi."""
+    data = bus_temp.read_word_data(0x5a, 0x07)
+    return (data * 0.02) - 273.15
+
+
 @app.get("/temperature")
 def get_temperature():
+    """Bitta joriy qiymat (diagnostika uchun). Sessiyaga yozilmaydi —
+    bemor uchun o'lchov /temperature/measure orqali olinadi."""
     try:
-        data = bus.read_word_data(0x5a, 0x07)
-        temp = round((data * 0.02) - 273.15, 2)
-        # BODYTESTER: yaroqliligi yuborishda tekshiriladi (20..45 °C)
-        session.put("temperature_c", temp)
-        return {"temperature": temp}
-    except:
+        return {"temperature": round(read_object_temp(), 2)}
+    except Exception:
         return {"temperature": 0}
+
+
+TEMP_SAMPLES = 10
+TEMP_INTERVAL = 0.3  # s, o'lchovlar orasida
+
+
+@app.get("/temperature/measure")
+def measure_temperature():
+    """10 marta o'lchab, o'rtachasini qaytaradi va sessiyaga yozadi.
+
+    Xato o'qishlar (I2C xatosi, datchik diapazonidan tashqari qiymat)
+    tashlab yuboriladi; 30 urinishda 10 ta yaroqli qiymat yig'ilmasa — 503.
+    """
+    samples = []
+    attempts = 0
+    while len(samples) < TEMP_SAMPLES and attempts < TEMP_SAMPLES * 3:
+        attempts += 1
+        try:
+            t = read_object_temp()
+            if -40 < t < 125:  # MLX90614 o'lchash diapazoni
+                samples.append(t)
+        except Exception as e:
+            log.warning("Harorat o'qilmadi: %s", e)
+        time.sleep(TEMP_INTERVAL)
+
+    if len(samples) < TEMP_SAMPLES:
+        return JSONResponse(status_code=503, content={
+            "detail": "Harorat datchigidan o'qib bo'lmadi", "samples": len(samples)})
+
+    temp = round(statistics.mean(samples), 1)
+    # BODYTESTER: yaroqliligi yuborishda tekshiriladi (20..45 °C)
+    session.put("temperature_c", temp)
+    return {"temperature": temp, "samples": [round(s, 2) for s in samples]}
 
 @app.get("/start-bp")
 def start_bp():
@@ -345,29 +437,23 @@ def reset_oxygen():
 def init_oxygen():
     try:
         # Сброс (Reset)
-        bus.write_byte_data(ADDR_OX, 0x06, 0x40)
+        bus_ox.write_byte_data(ADDR_OX, 0x06, 0x40)
         time.sleep(0.1)
 
         # Очистка FIFO (Важно!)
-        bus.write_byte_data(ADDR_OX, 0x02, 0x00)
-        bus.write_byte_data(ADDR_OX, 0x03, 0x00)
-        bus.write_byte_data(ADDR_OX, 0x04, 0x00)
+        bus_ox.write_byte_data(ADDR_OX, 0x02, 0x00)
+        bus_ox.write_byte_data(ADDR_OX, 0x03, 0x00)
+        bus_ox.write_byte_data(ADDR_OX, 0x04, 0x00)
 
         # Настройки режима
-        bus.write_byte_data(ADDR_OX, 0x06, 0x03)  # SpO2 mode
-        bus.write_byte_data(ADDR_OX, 0x07, 0x27)  # SpO2 Config
-        bus.write_byte_data(ADDR_OX, 0x09, 0x7F)  # Ток светодиодов
+        bus_ox.write_byte_data(ADDR_OX, 0x06, 0x03)  # SpO2 mode
+        bus_ox.write_byte_data(ADDR_OX, 0x07, 0x27)  # SpO2 Config
+        bus_ox.write_byte_data(ADDR_OX, 0x09, 0x7F)  # Ток светодиодов
         print("✅ Датчик кислорода настроен")
     except Exception as e:
         print(f"❌ Ошибка настройки SpO2: {e}")
 
-# Вызовите это в блоке инициализации оборудования:
-try:
-    bus = SMBus(1)
-    init_oxygen() # Добавьте этот вызов!
-    # ... остальной код (вес, рост)
-except Exception as e:
-    print(f"❌ Ошибка инициализации: {e}")
+init_oxygen()
 
 # --- ОБНОВЛЕННЫЙ ЭНДПОИНТ ---
 @app.get("/oxygen")
@@ -384,7 +470,7 @@ def get_oxygen():
             }
 
         # 2. Проверка наличия пальца (чтение текущего состояния)
-        data = bus.read_i2c_block_data(ADDR_OX, 0x05, 4)
+        data = bus_ox.read_i2c_block_data(ADDR_OX, 0x05, 4)
         ir = (data[0] << 8) | data[1]
 
         if ir < FINGER_THRESHOLD:
@@ -395,7 +481,7 @@ def get_oxygen():
         # 3. Чтение пачки данных (одна итерация измерения)
         ir_buf, red_buf = [], []
         for _ in range(50):
-            d = bus.read_i2c_block_data(ADDR_OX, 0x05, 4)
+            d = bus_ox.read_i2c_block_data(ADDR_OX, 0x05, 4)
             ir_buf.append((d[0] << 8) | d[1])
             red_buf.append((d[2] << 8) | d[3])
             time.sleep(0.01)
@@ -634,6 +720,55 @@ def submit(req: SubmitRequest):
 
     session.start()          # keyingi bemor toza boshlasin
     return JSONResponse(status_code=201 if status == bt.SENT else 202, content=body)
+
+
+class ReceiptRequest(BaseModel):
+    temperature: Optional[str] = None
+    weight: Optional[str] = None
+    height: Optional[str] = None
+    oxygen: Optional[str] = None
+    blood_pressure: Optional[str] = None   # "121/81"
+    pulse: Optional[str] = None
+
+
+@app.post("/print-receipt")
+def print_receipt(req: ReceiptRequest):
+    """Chekni J16 dagi printerga chiqaradi (faqat o'lchangan ko'rsatkichlar)."""
+    try:
+        status = receipt_printer.print_receipt(req.model_dump())
+    except ValueError as e:
+        return JSONResponse(status_code=400, content={"detail": str(e)})
+    except Exception as e:
+        log.exception("Chek chiqarib bo'lmadi")
+        return JSONResponse(status_code=500, content={"detail": f"Printer: {e}"})
+    return {"status": status}
+
+
+@app.get("/payment")
+def payment_status():
+    """NV10 dan kelgan impulslar va summa (oxirgi /payment/reset dan beri)."""
+    if bills is None:
+        return JSONResponse(status_code=503, content={"detail": "NV10 ishga tushmadi"})
+    return bills.status()
+
+
+@app.post("/payment/reset")
+def payment_reset():
+    if bills is None:
+        return JSONResponse(status_code=503, content={"detail": "NV10 ishga tushmadi"})
+    bills.reset()
+    return bills.status()
+
+
+@app.post("/print-logo")
+def print_logo():
+    """Keyingi chek uchun logoni oldindan bosadi (qog'oz almashtirilgandan keyin)."""
+    try:
+        receipt_printer.print_logo()
+    except Exception as e:
+        log.exception("Logoni chiqarib bo'lmadi")
+        return JSONResponse(status_code=500, content={"detail": f"Printer: {e}"})
+    return {"status": "printed"}
 
 
 @app.get("/queue")

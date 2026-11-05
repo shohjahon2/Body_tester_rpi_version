@@ -2,7 +2,7 @@ import gpiod
 import time
 
 class HX711:
-    def __init__(self, dat_pin=27, clk_pin=17, chip_path='/dev/gpiochip4', factor=14950.0):
+    def __init__(self, dat_pin=3, clk_pin=2, chip_path='/dev/gpiochip0', factor=14950.0):
         try:
             self.chip = gpiod.Chip(chip_path)
         except FileNotFoundError:
