@@ -32,9 +32,10 @@ class HX711:
             }
         )
 
-    def read_raw(self):
-        # Ждем, пока датчик будет готов (DAT перейдет в LOW/INACTIVE)
-        timeout = time.time() + 1
+    def read_raw(self, timeout_s=1.0):
+        # Ждем, пока датчик будет готов (DAT перейдет в LOW/INACTIVE).
+        # Javob bo'lmasa 0 qaytaradi.
+        timeout = time.time() + timeout_s
         while self.dat_line.get_value(self.dat_pin) == gpiod.line.Value.ACTIVE:
             if time.time() > timeout:
                 return 0

@@ -27,14 +27,15 @@
     position: relative;
   }
 
+  // Ko'rsatma chap ustunda, natija oynasi o'ng ustunda — ustma-ust tushmaydi
   &__instructions {
-    grid-column: 1 / -1;
+    grid-column: 1;
     grid-row: 1;
     display: flex;
     flex-direction: column;
     gap: 8px;
     justify-content: center;
-    align-items: center;
+    align-items: flex-start;
     width: 100%;
   }
 
@@ -42,12 +43,40 @@
     font-family: var(--font-family);
     font-weight: 600;
     font-size: 24px;
-    text-align: center;
+    text-align: left;
     color: #fff;
     margin: 0;
     line-height: 1.4;
-    width: 443px;
+    max-width: 100%;
   }
+
+  // O'lchov holati: sanoq / o'lchanmoqda / natija / xato
+  &__status {
+    font-family: 'Poppins', sans-serif;
+    font-size: 14px;
+    color: #5a5a5a;
+    margin: 12px 0 8px;
+    min-height: 20px;
+  }
+
+  &__progress {
+    height: 6px;
+    border-radius: 3px;
+    background: #e6e6e6;
+    overflow: hidden;
+
+    span {
+      display: block;
+      height: 100%;
+      background: #00b8b8;
+      transition: width 0.3s linear;
+    }
+  }
+
+  &__display-box.is-done &__status { color: #0a8a5a; font-weight: 600; }
+  &__display-box.is-done &__progress span { background: #0a8a5a; }
+  &__display-box.is-error &__status { color: #c92a2a; font-weight: 600; }
+  &__display-box.is-error &__progress span { width: 0 !important; }
 
   &__display {
     grid-column: 2;
@@ -60,7 +89,7 @@
     background: #fff;
     border-radius: 12px;
     padding: 20px;
-    min-width: 200px;
+    width: 270px;
   }
 
   &__display-title {

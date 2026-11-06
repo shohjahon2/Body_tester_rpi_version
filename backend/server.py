@@ -249,112 +249,117 @@ async def startup_event():
     # Запуск потока давления
     if ser_bp is not None:
         threading.Thread(target=bp_background_listener, daemon=True).start()
-    # Запуск потока роста
-    if ser_height is not None:
-        threading.Thread(target=height_background_listener, daemon=True).start()
     # BODYTESTER: yuborilmagan o'lchovlarni internet qaytganda yuborish
     if measurement_queue is not None:
         measurement_queue.start_worker(interval=30)
 
 # --- ЭНДПОИНТЫ ---
 
-# Увеличим буфер для роста до 10 для еще большей плавности
-height_history = deque(maxlen=10)
+# --- Bo'y (J10) va vazn (J19) ---
+# Datchiklar fonda so'ralmaydi — faqat o'lchov sahifasi so'raganda o'qiladi.
+HW_SAMPLES = 10
+HW_INTERVAL = 0.3  # s, o'lchovlar orasida
+HW_MAX_SECONDS = 10  # javob bermayotgan datchik sahifani kuttirib qo'ymasin
+HEIGHT_REQ = bytes([0x55, 0xAA, 0x01, 0x01, (0x55 + 0xAA + 0x01 + 0x01) & 0xFF])
+
+
+def read_distance_mm():
+    """Ultratovush datchigidan bitta masofa (mm). Javob yo'q, checksum xato
+    yoki 0 (aks-sado ushlanmadi) bo'lsa — None."""
+    ser_height.reset_input_buffer()
+    ser_height.write(HEIGHT_REQ)
+    ser_height.flush()
+    time.sleep(0.1)
+    d = ser_height.read(ser_height.in_waiting or 7)
+    j = d.find(b"\x55\xaa")
+    if j < 0 or len(d) < j + 7 or (sum(d[j:j + 6]) & 0xFF) != d[j + 6]:
+        return None
+    mm = (d[j + 4] << 8) | d[j + 5]
+    return mm or None
+
+
+def height_from_mm(mm):
+    """Masofadan bo'y (sm): datchik MAX_DISTANCE mm balandlikda, pastga qaragan."""
+    h = (MAX_DISTANCE - mm) / 10
+    return h if h >= 10 else None  # datchik odamni emas, polni/shiftni ko'ryapti
+
+
+def read_weight_kg():
+    """HX711 dan bitta vazn (kg). HX711 javob bermasa (read_raw 0) — None."""
+    raw = hx.read_raw(timeout_s=0.15)  # HX711 ~10 marta/s o'lchaydi
+    if raw == 0:
+        return None
+    return (raw - hx.offset) / hx.factor
+
 
 @app.get("/weight")
 def get_weight():
+    """Bitta joriy qiymat (diagnostika). Sessiyaga yozilmaydi."""
     try:
-        measurements = []
-        # Собираем 10 значений вместо 5
-        for _ in range(10):
-            val = hx.get_weight()
-            measurements.append(val)
-            time.sleep(0.01)
-
-        # --- МЕДИАННЫЙ ФИЛЬТР ---
-        # Сортируем список и берем центральное значение (убирает случайные "всплески")
-        med_weight = statistics.median(measurements)
-
-        # Отсекаем шум (если меньше 0.5 кг — считаем 0)
-        if med_weight < 0.5:
-            return {"weight": 0.0}
-
-        weight = round(med_weight, 2)
-        # BODYTESTER: faqat barqaror qiymat (chiqib-tushish paytidagisi emas)
-        session.put_stable("weight_kg", weight, tolerance=0.3)
-        return {"weight": weight}
-    except Exception as e:
+        w = read_weight_kg()
+        return {"weight": round(w, 2) if w is not None else 0.0}
+    except Exception:
         return {"weight": 0.0}
 
-# --- 1. Добавьте глобальную переменную для хранения текущего сглаженного роста ---
-current_smooth_height = 0.0
 
-measuring_active = False
-
-@app.get("/start-sensors")
-def start_sensors():
-    global measuring_active
-    measuring_active = True
-    print("🚀 Датчики активированы")
-    return {"status": "active"}
-
-@app.get("/stop-sensors")
-def stop_sensors():
-    global measuring_active
-    measuring_active = False
-    print("🛑 Датчики остановлены")
-    return {"status": "idle"}
-
-
-
-def height_background_listener():
-    """Фоновый поток для постоянного мониторинга роста"""
-    global current_smooth_height
-    print("📏 Мониторинг роста запущен...")
-
-    # Сразу заполняем буфер реальными значениями при старте
-    try:
-        for _ in range(10):
-            ser_height.reset_input_buffer()
-            cmd = bytearray([0x55, 0xAA, 0x01, 0x01, (0x55+0xAA+0x01+0x01)&0xFF])
-            ser_height.write(cmd)
-            time.sleep(0.05)
-            data = ser_height.read(7)
-            if len(data) >= 6:
-                val = MAX_DISTANCE / 10 - ((data[4] << 8 | data[5]) / 10)
-                height_history.append(val)
-    except:
-        pass
-
-    while True:
-        try:
-            ser_height.reset_input_buffer()
-            cmd = bytearray([0x55, 0xAA, 0x01, 0x01, (0x55+0xAA+0x01+0x01)&0xFF])
-            ser_height.write(cmd)
-            time.sleep(0.1) # Опрос каждые 100мс
-
-            data = ser_height.read(7)
-            if len(data) >= 6:
-                val = MAX_DISTANCE / 10 - ((data[4] << 8 | data[5]) / 10)
-                height_history.append(val)
-                # Вычисляем медиану в фоне
-                current_smooth_height = round(statistics.median(list(height_history)), 1)
-        except Exception as e:
-            print(f"Height Thread Error: {e}")
-        time.sleep(0.1)
-
-
-
-
-# --- 3. Теперь эндпоинт просто отдает уже готовое число ---
 @app.get("/height")
 def get_height_api():
-    # Если значение слишком маленькое (датчик видит потолок), возвращаем 0
-    if current_smooth_height < 10:
+    """Bitta joriy qiymat (diagnostika). Sessiyaga yozilmaydi."""
+    try:
+        mm = read_distance_mm()
+        h = height_from_mm(mm) if mm else None
+        return {"height": round(h, 1) if h is not None else 0}
+    except Exception:
         return {"height": 0}
-    # BODYTESTER: faqat barqaror qiymat
-    session.put_stable("height_cm", current_smooth_height, tolerance=1.0)
-    return {"height": current_smooth_height}
+
+
+@app.get("/weight-height/measure")
+def measure_weight_height():
+    """Vazn va bo'yni 10 martadan o'lchab, o'rtachasini qaytaradi va sessiyaga yozadi.
+
+    Yaroqsiz o'qishlar tashlab yuboriladi; 30 urinish yoki HW_MAX_SECONDS ichida
+    10 ta yaroqli qiymat yig'ilmagan ko'rsatkich null qaytadi. Ikkalasi ham bo'lmasa — 503.
+    """
+    heights, weights = [], []
+    deadline = time.monotonic() + HW_MAX_SECONDS
+    for _ in range(HW_SAMPLES * 3):
+        if time.monotonic() > deadline:
+            break
+        if len(heights) >= HW_SAMPLES and len(weights) >= HW_SAMPLES:
+            break
+        if ser_height is not None and len(heights) < HW_SAMPLES:
+            try:
+                mm = read_distance_mm()
+                h = height_from_mm(mm) if mm else None
+                if h is not None:
+                    heights.append(h)
+            except Exception as e:
+                log.warning("Bo'y o'qilmadi: %s", e)
+        if hx is not None and len(weights) < HW_SAMPLES:
+            try:
+                w = read_weight_kg()
+                if w is not None:
+                    weights.append(w)
+            except Exception as e:
+                log.warning("Vazn o'qilmadi: %s", e)
+        time.sleep(HW_INTERVAL)
+
+    height = round(statistics.mean(heights), 1) if len(heights) >= HW_SAMPLES else None
+    weight = round(statistics.mean(weights), 1) if len(weights) >= HW_SAMPLES else None
+    if weight is not None and weight < 0.5:
+        weight = None  # tarozida hech kim yo'q
+
+    # BODYTESTER: yaroqliligi yuborishda tekshiriladi
+    if height is not None:
+        session.put("height_cm", height)
+    if weight is not None:
+        session.put("weight_kg", weight)
+
+    body = {"height": height, "weight": weight,
+            "height_samples": len(heights), "weight_samples": len(weights)}
+    if height is None and weight is None:
+        return JSONResponse(status_code=503, content={**body, "detail": "Bo'y va vazn o'lchanmadi"})
+    return body
 
 
 
