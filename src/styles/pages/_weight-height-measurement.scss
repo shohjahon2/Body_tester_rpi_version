@@ -2,7 +2,7 @@
 
 .weight-height-measurement {
   width: 100%;
-  padding: 32px 190px;
+  padding: 32px $measure-pad-right 32px $measure-pad-left;
   display: flex;
   align-items: flex-start;
   justify-content: center;
@@ -19,7 +19,7 @@
 
   &__content {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) auto; // matn qolgan joyni oladi
     grid-template-rows: auto 1fr auto;
     gap: 24px;
     width: 100%;
@@ -89,7 +89,7 @@
     background: #fff;
     border-radius: 12px;
     padding: 20px;
-    width: 270px;
+    width: 300px;
   }
 
   &__display-title {
@@ -157,7 +157,7 @@
   
     position: absolute;
     bottom: -45px;
-    left: 50%;
+    left: calc(50% - #{$measure-illustration-shift});
     transform: translateX(-50%);
   }
 

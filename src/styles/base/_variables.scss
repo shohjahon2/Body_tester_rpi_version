@@ -4,3 +4,7 @@ $main-bg-gradient: radial-gradient(51.37% 50% at 50% 50%, #012f55 0%, #044276 0.
 $container-width: 1024px;
 $container-padding: 32px 190px;
 $header-height: 128px; // logo 64px + padding 32px*2 (layout/_header.scss)
+// O'lchov sahifalari: chapda logo bilan bir chiziq, o'ngda natija oynasi chetga yaqin
+$measure-pad-left: 190px;
+$measure-pad-right: 48px;
+$measure-illustration-shift: 71px; // (190 - 48) / 2 — rasm ekran o'rtasida qolsin
