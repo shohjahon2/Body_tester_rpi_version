@@ -1,6 +1,6 @@
 .main-layout {
-  height: 100vh;
-  overflow: hidden;
+  min-height: 100vh;
+  overflow-x: hidden;
   width: 100%;
   display: flex;
   flex-direction: column;

@@ -7,12 +7,13 @@
   box-sizing: border-box;
 }
 
-// Kiosk ekrani: sahifa barmoq bilan surilmasin, chetidan "tortilib" siljimasin
+// Kiosk ekrani: yon tomonga siljish va chetidan "tortilish" yo'q. Vertikal scroll
+// faqat kontent ekranga sig'masa (masalan oynali brauzerda) — to'liq ekranda
+// (1024x768) sahifalar sig'adi va scroll paydo bo'lmaydi.
 html,
-body,
-#root {
-  height: 100%;
-  overflow: hidden;
+body {
+  overflow-x: hidden;
+  overflow-y: auto;
   overscroll-behavior: none;
 }
 
