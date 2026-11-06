@@ -1,162 +1,147 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../components/Button';
 import '../styles/pages/_blood-pressure-measurement.scss';
+import {
+  SHOW_RESULT_MS, goToNextMeasurement, scheduleRetryOrHome, failureStatus,
+} from '../utils/measurementFlow';
 
+const API_BASE_URL = 'http://localhost:8000';
+const KIYDIM_DELAY_MS = 3000;       // "Kiydim" tugmasi shuncha vaqtdan keyin chiqadi
+const POLL_MS = 2000;
+const ATTEMPT_TIMEOUT_MS = 120000;  // tonometr shu vaqtda natija bermasa — urinish omadsiz
+
+// Bosqichlar: wear (manjetani taqish, "Kiydim") -> measuring -> done -> avtomatik o'tish.
+// Omadsiz bo'lsa (tonometr xato kodi yoki vaqt tugadi): 3 martagacha o'zi qayta
+// o'lchaydi (manjeta taqilgan, "Kiydim" qayta so'ralmaydi), keyin bosh sahifa.
 const BloodPressureMeasurement = () => {
   const navigate = useNavigate();
-  
-  // Состояния для данных
+  const [phase, setPhase] = useState('wear');
+  const [showKiydim, setShowKiydim] = useState(false);
+  const [attempt, setAttempt] = useState(-1); // -1: hali "Kiydim" bosilmagan
   const [systolic, setSystolic] = useState('');
   const [diastolic, setDiastolic] = useState('');
   const [pulse, setPulse] = useState('');
-  
-  // Состояния интерфейса
-  const [showKiydim, setShowKiydim] = useState(false);
-  const [cuffWorn, setCuffWorn] = useState(false);
-  const [isMeasuring, setIsMeasuring] = useState(false);
-
-  const pollingRef = useRef(null);
-  const API_BASE_URL = 'http://localhost:8000'; // Убедитесь, что адрес совпадает с вашим FastAPI
 
   useEffect(() => {
-    // Показать кнопку через 3 секунды
-    const timer = setTimeout(() => {
-      setShowKiydim(true);
-    }, 3000);
-
-    return () => {
-      clearTimeout(timer);
-      stopPolling();
-    };
+    const timer = setTimeout(() => setShowKiydim(true), KIYDIM_DELAY_MS);
+    return () => clearTimeout(timer);
   }, []);
 
-  const stopPolling = () => {
-    if (pollingRef.current) {
-      clearInterval(pollingRef.current);
-      pollingRef.current = null;
-    }
-  };
+  // Har bir urinish: tonometrni ishga tushirish va natijani kutish
+  useEffect(() => {
+    if (attempt < 0) return undefined;
+    let cancelled = false;
+    let poll = null;
+    const timers = [];
+    const schedule = (fn, ms) => timers.push(setTimeout(() => !cancelled && fn(), ms));
+    const startedAt = Date.now();
+    let finished = false;
 
-  const startPollingData = () => {
-    setIsMeasuring(true);
-    pollingRef.current = setInterval(async () => {
+    setPhase('measuring');
+    setSystolic('');
+    setDiastolic('');
+    setPulse('');
+
+    const fail = (reason) => {
+      finished = true;
+      clearInterval(poll);
+      console.warn('Bosim o\'lchanmadi:', reason);
+      const final = scheduleRetryOrHome({
+        attempt, retry: () => setAttempt((a) => a + 1), navigate, schedule,
+      });
+      setPhase(final ? 'failed' : 'retrying');
+    };
+
+    const check = async () => {
+      if (finished) return;
+      if (Date.now() - startedAt > ATTEMPT_TIMEOUT_MS) { fail('vaqt tugadi'); return; }
       try {
-        const response = await fetch(`${API_BASE_URL}/blood-pressure`);
-        const data = await response.json();
-        
-        // Если данные не "0", значит измерение завершено
-        if (data.systolic !== "0" && data.systolic !== 0) {
+        const res = await fetch(`${API_BASE_URL}/blood-pressure`);
+        const data = await res.json();
+        if (cancelled || finished) return;
+        if (data.error) { fail(data.error); return; }
+        if (data.systolic !== '0' && data.systolic !== 0) {
+          finished = true;
+          clearInterval(poll);
           setSystolic(data.systolic);
           setDiastolic(data.diastolic);
           setPulse(data.pulse);
-          setIsMeasuring(false);
-          stopPolling();
+          setPhase('done');
+          schedule(() => {
+            localStorage.setItem('bloodPressureSystolic', data.systolic);
+            localStorage.setItem('bloodPressureDiastolic', data.diastolic);
+            localStorage.setItem('pulse', data.pulse);
+            goToNextMeasurement(navigate);
+          }, SHOW_RESULT_MS);
         }
-      } catch (error) {
-        console.error("Ma'lumot olishda xatolik:", error);
+      } catch (err) {
+        console.error("Ma'lumot olishda xatolik:", err);
       }
-    }, 2000); // Опрос каждые 2 секунды
-  };
+    };
 
-  const handleKiydim = async () => {
-    setCuffWorn(true);
-    try {
-      // 1. Посылаем сигнал аппарату начать надув
-      await fetch(`${API_BASE_URL}/start-bp`);
-      // 2. Начинаем опрашивать результат
-      startPollingData();
-    } catch (error) {
-      console.error("Apparatni ishga tushirib bo'lmadi");
-      alert("Apparat bilan aloqa yo'q!");
-    }
-  };
+    fetch(`${API_BASE_URL}/start-bp`)
+      .then((res) => {
+        if (cancelled) return;
+        if (!res.ok) { fail('tonometr ishga tushmadi'); return; }
+        poll = setInterval(check, POLL_MS);
+      })
+      .catch(() => !cancelled && fail('server bilan aloqa yo\'q'));
 
-  const handleNext = () => {
-    localStorage.setItem('bloodPressureSystolic', systolic);
-    localStorage.setItem('bloodPressureDiastolic', diastolic);
-    localStorage.setItem('pulse', pulse);
-    
-    const isAllMeasurementsMode = localStorage.getItem('isAllMeasurementsMode') === 'true';
-    
-    if (isAllMeasurementsMode) {
-      const measurementQueue = JSON.parse(localStorage.getItem('measurementQueue') || '[]');
-      const currentIndex = parseInt(localStorage.getItem('currentMeasurementIndex') || '0');
-      const nextIndex = currentIndex + 1;
-      
-      if (nextIndex < measurementQueue.length) {
-        localStorage.setItem('currentMeasurementIndex', nextIndex.toString());
-        navigate(`/measurement/${measurementQueue[nextIndex]}`);
-      } else {
-        localStorage.removeItem('measurementQueue');
-        localStorage.removeItem('currentMeasurementIndex');
-        localStorage.removeItem('isAllMeasurementsMode');
-        navigate('/success');
-      }
-    } else {
-      navigate('/success');
-    }
-  };
+    return () => {
+      cancelled = true;
+      clearInterval(poll);
+      timers.forEach((t) => clearTimeout(t));
+    };
+  }, [attempt, navigate]);
 
-  // Кнопка "Keyingi" активна только когда есть реальные данные
-  const hasAllValues = systolic !== '' && parseInt(systolic) > 0;
+  const isError = phase === 'retrying' || phase === 'failed';
+  const instruction = {
+    wear: "Iltimos qon bosimi va puls miqdorini o'lchash uchun bosim qopchasini qo'lingizga kiying",
+    measuring: "O'lchash jarayoni ketmoqda, iltimos qimirlamay turing...",
+    done: "O'lchash yakunlandi!",
+    retrying: failureStatus("Bosim o'lchanmadi", attempt, false),
+    failed: failureStatus("Bosim o'lchanmadi", attempt, true),
+  }[phase];
+  const placeholder = phase === 'measuring' ? '...' : '--';
 
   return (
     <div className="blood-pressure-measurement">
       <div className="blood-pressure-measurement__container">
         <div className="blood-pressure-measurement__content">
           <div className="blood-pressure-measurement__instructions">
-            <p className="blood-pressure-measurement__text">
-              {isMeasuring 
-                ? "O'lchash jarayoni ketmoqda, iltimos qimirlamay turing..." 
-                : "Iltimos qon bosimi va puls miqdorini o'lchash uchun bosm qopchasini qo'lingizga kiying"}
+            <p className={`blood-pressure-measurement__text ${isError ? 'is-error' : ''} ${phase === 'done' ? 'is-done' : ''}`}
+               aria-live="polite">
+              {instruction}
             </p>
           </div>
 
           <div className="blood-pressure-measurement__display">
-            <div className={`blood-pressure-measurement__display-box ${isMeasuring ? 'measuring' : ''}`}>
+            <div className={`blood-pressure-measurement__display-box ${phase === 'measuring' ? 'measuring' : ''}`}>
               <div className="blood-pressure-measurement__display-section">
                 <h3 className="blood-pressure-measurement__display-title">Qon bosimi</h3>
                 <div className="blood-pressure-measurement__display-content">
-                  <img 
-                    src="/assets/icons/bloodPressure_b.svg" 
-                    alt="Blood pressure icon" 
+                  <img
+                    src="/assets/icons/bloodPressure_b.svg"
+                    alt="Blood pressure icon"
                     className="blood-pressure-measurement__display-icon"
                   />
-                  <input
-                    type="text"
-                    className="blood-pressure-measurement__display-value"
-                    value={systolic || (isMeasuring ? "..." : "--")}
-                    readOnly
-                    placeholder="--"
-                  />
+                  <span className="blood-pressure-measurement__display-value">{systolic || placeholder}</span>
                   <span className="blood-pressure-measurement__display-separator">/</span>
-                  <input
-                    type="text"
-                    className="blood-pressure-measurement__display-value"
-                    value={diastolic || (isMeasuring ? "..." : "--")}
-                    readOnly
-                    placeholder="--"
-                  />
+                  <span className="blood-pressure-measurement__display-value">{diastolic || placeholder}</span>
+                  <span className="blood-pressure-measurement__display-unit">mmHg</span>
                 </div>
-                <span className="blood-pressure-measurement__display-unit">mmHg</span>
               </div>
-              
+
               <div className="blood-pressure-measurement__display-section">
                 <h3 className="blood-pressure-measurement__display-title">Puls miqdori</h3>
                 <div className="blood-pressure-measurement__display-content">
-                  <img 
-                    src="/assets/icons/bloodOxygen_b.svg" 
-                    alt="Pulse icon" 
+                  <img
+                    src="/assets/icons/bloodOxygen_b.svg"
+                    alt="Pulse icon"
                     className="blood-pressure-measurement__display-icon"
                   />
-                  <input
-                    type="text"
-                    className="blood-pressure-measurement__display-value"
-                    value={pulse || (isMeasuring ? "..." : "--")}
-                    readOnly
-                    placeholder="--"
-                  />
+                  <span className="blood-pressure-measurement__display-value">{pulse || placeholder}</span>
                   <span className="blood-pressure-measurement__display-unit">bpm</span>
                 </div>
               </div>
@@ -164,32 +149,23 @@ const BloodPressureMeasurement = () => {
           </div>
 
           <div className="blood-pressure-measurement__illustration">
-            <img 
-              src="/assets/imgs/pressure.webp" 
-              alt="Instructions for cuff placement" 
+            <img
+              src="/assets/imgs/pressure.webp"
+              alt="Instructions for cuff placement"
               className="blood-pressure-measurement__image"
             />
           </div>
 
-          <div className="blood-pressure-measurement__buttons">
-            {showKiydim && !cuffWorn && (
-              <Button 
-                onClick={handleKiydim} 
+          {phase === 'wear' && showKiydim && (
+            <div className="blood-pressure-measurement__buttons">
+              <Button
+                onClick={() => setAttempt(0)}
                 className="blood-pressure-measurement__button blood-pressure-measurement__button--kiydim"
               >
                 Kiydim
               </Button>
-            )}
-            
-            {hasAllValues && !isMeasuring && (
-              <Button 
-                onClick={handleNext} 
-                className="blood-pressure-measurement__button blood-pressure-measurement__button--next"
-              >
-                Keyingi
-              </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

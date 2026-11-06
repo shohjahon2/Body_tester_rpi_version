@@ -1,16 +1,17 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import Button from '../components/Button';
 import '../styles/pages/_weight-height-measurement.scss';
+import {
+  SHOW_RESULT_MS, goToNextMeasurement, scheduleRetryOrHome, failureStatus,
+} from '../utils/measurementFlow';
 
 const API_BASE_URL = 'http://localhost:8000';
 const PREPARE_SECONDS = 5;   // taroziga chiqib, qaddini rostlash uchun vaqt
 const SAMPLES = 10;          // backend HW_SAMPLES bilan bir xil
 const SAMPLE_MS = 400;       // backend: bo'y so'rovi 0.1 s + HW_INTERVAL 0.3 s
-const SHOW_RESULT_MS = 3000; // natija ko'rsatilgach, keyingi sahifagacha
 
 // Harorat sahifasi bilan bir xil: prepare (5 s sanoq) -> measuring (10 ta o'lchov)
-// -> done -> avtomatik o'tish; o'lchab bo'lmasa -> error (qayta urinish).
+// -> done -> avtomatik o'tish. Omadsiz bo'lsa: 3 martagacha qayta, keyin bosh sahifa.
 // Datchiklar faqat shu sahifa so'raganda o'qiladi.
 const WeightHeightMeasurement = () => {
   const navigate = useNavigate();
@@ -20,35 +21,20 @@ const WeightHeightMeasurement = () => {
   const [weight, setWeight] = useState(null);
   const [height, setHeight] = useState(null);
   const [errorText, setErrorText] = useState('');
-  const [attempt, setAttempt] = useState(0); // "Qayta o'lchash" bosilganda oshadi
-
-  const goNext = useCallback((w, h) => {
-    localStorage.setItem('weight', w);
-    localStorage.setItem('height', h);
-    const isAllMeasurementsMode = localStorage.getItem('isAllMeasurementsMode') === 'true';
-
-    if (isAllMeasurementsMode) {
-      const measurementQueue = JSON.parse(localStorage.getItem('measurementQueue') || '[]');
-      const currentIndex = parseInt(localStorage.getItem('currentMeasurementIndex') || '0');
-      const nextIndex = currentIndex + 1;
-
-      if (nextIndex < measurementQueue.length) {
-        localStorage.setItem('currentMeasurementIndex', nextIndex.toString());
-        navigate(`/measurement/${measurementQueue[nextIndex]}`);
-      } else {
-        localStorage.removeItem('measurementQueue');
-        localStorage.removeItem('currentMeasurementIndex');
-        localStorage.removeItem('isAllMeasurementsMode');
-        navigate('/success');
-      }
-    } else {
-      navigate('/success');
-    }
-  }, [navigate]);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     const timers = [];
+    const schedule = (fn, ms) => timers.push(setTimeout(() => !cancelled && fn(), ms));
+
+    const fail = (text) => {
+      setErrorText(text);
+      const final = scheduleRetryOrHome({
+        attempt, retry: () => setAttempt((a) => a + 1), navigate, schedule,
+      });
+      setPhase(final ? 'failed' : 'retrying');
+    };
 
     setPhase('prepare');
     setCountdown(PREPARE_SECONDS);
@@ -59,12 +45,11 @@ const WeightHeightMeasurement = () => {
 
     // 1) 5 soniyalik teskari sanoq
     for (let s = 1; s <= PREPARE_SECONDS; s++) {
-      timers.push(setTimeout(() => !cancelled && setCountdown(PREPARE_SECONDS - s), s * 1000));
+      schedule(() => setCountdown(PREPARE_SECONDS - s), s * 1000);
     }
 
-    // 2) 10 ta o'lchov — o'rtachani backend hisoblaydi (~4 s)
-    timers.push(setTimeout(async () => {
-      if (cancelled) return;
+    // 2) 10 ta o'lchov — o'rtachani backend hisoblaydi (~4 s, ko'pi bilan 10 s)
+    schedule(async () => {
       setPhase('measuring');
       const tick = setInterval(() => setProgress((p) => Math.min(p + 1, SAMPLES - 1)), SAMPLE_MS);
       timers.push(tick);
@@ -83,33 +68,35 @@ const WeightHeightMeasurement = () => {
         if (w && h) {
           // 3) Natija, so'ng avtomatik o'tish
           setPhase('done');
-          timers.push(setTimeout(() => !cancelled && goNext(w, h), SHOW_RESULT_MS));
+          schedule(() => {
+            localStorage.setItem('weight', w);
+            localStorage.setItem('height', h);
+            goToNextMeasurement(navigate);
+          }, SHOW_RESULT_MS);
         } else {
-          setErrorText(!w && !h ? "Vazn va bo'y o'lchanmadi" : !w ? "Vazn o'lchanmadi" : "Bo'y o'lchanmadi");
-          setPhase('error');
+          fail(!w && !h ? "Vazn va bo'y o'lchanmadi" : !w ? "Vazn o'lchanmadi" : "Bo'y o'lchanmadi");
         }
       } catch (err) {
         clearInterval(tick);
         console.error('Vazn/bo\'y o\'lchanmadi:', err);
-        if (!cancelled) {
-          setErrorText("Datchiklardan o'qib bo'lmadi");
-          setPhase('error');
-        }
+        if (!cancelled) fail("Datchiklardan o'qib bo'lmadi");
       }
-    }, PREPARE_SECONDS * 1000));
+    }, PREPARE_SECONDS * 1000);
 
     return () => {
       cancelled = true;
       timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
     };
-  }, [attempt, goNext]);
+  }, [attempt, navigate]);
 
   const status = {
     prepare: `O'lchash ${countdown} soniyadan keyin boshlanadi`,
     measuring: `O'lchanmoqda… ${progress}/${SAMPLES}`,
     done: `${SAMPLES} ta o'lchovning o'rtachasi`,
-    error: errorText,
+    retrying: failureStatus(errorText, attempt, false),
+    failed: failureStatus(errorText, attempt, true),
   }[phase];
+  const isError = phase === 'retrying' || phase === 'failed';
 
   return (
     <div className="weight-height-measurement">
@@ -121,7 +108,7 @@ const WeightHeightMeasurement = () => {
           </div>
 
           <div className="weight-height-measurement__display">
-            <div className={`weight-height-measurement__display-box is-${phase}`}>
+            <div className={`weight-height-measurement__display-box is-${isError ? 'error' : phase}`}>
               <h3 className="weight-height-measurement__display-title">Og'irlik va bo'y</h3>
               <div className="weight-height-measurement__display-content">
                 <div className="weight-height-measurement__display-row">
@@ -139,9 +126,10 @@ const WeightHeightMeasurement = () => {
               <div className="weight-height-measurement__progress" aria-hidden="true">
                 <span
                   style={{
-                    width: phase === 'prepare'
-                      ? `${((PREPARE_SECONDS - countdown) / PREPARE_SECONDS) * 100}%`
-                      : `${(progress / SAMPLES) * 100}%`,
+                    width: isError ? '0%'
+                      : phase === 'prepare'
+                        ? `${((PREPARE_SECONDS - countdown) / PREPARE_SECONDS) * 100}%`
+                        : `${(progress / SAMPLES) * 100}%`,
                   }}
                 />
               </div>
@@ -151,14 +139,6 @@ const WeightHeightMeasurement = () => {
           <div className="weight-height-measurement__illustration">
             <img src="/assets/imgs/height.webp" alt="Measurement" className="weight-height-measurement__image" />
           </div>
-
-          {phase === 'error' && (
-            <div className="weight-height-measurement__button-wrapper">
-              <Button onClick={() => setAttempt((a) => a + 1)} className="weight-height-measurement__button">
-                Qayta o'lchash
-              </Button>
-            </div>
-          )}
         </div>
       </div>
     </div>

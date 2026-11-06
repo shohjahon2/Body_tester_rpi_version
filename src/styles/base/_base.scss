@@ -7,9 +7,19 @@
   box-sizing: border-box;
 }
 
+// Kiosk ekrani: sahifa barmoq bilan surilmasin, chetidan "tortilib" siljimasin
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
 body {
   background: $main-bg-color;
   background-image: $main-bg-gradient;
-  min-height: 100vh;
   width: 100%;
+  touch-action: manipulation;          // ikki marta bosib kattalashtirish yo'q
+  -webkit-tap-highlight-color: transparent;
 }

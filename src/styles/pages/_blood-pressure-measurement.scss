@@ -6,7 +6,7 @@
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  min-height: calc(100vh - 120px);
+  min-height: calc(100vh - #{$header-height});
   position: relative;
 
   &__container {
@@ -23,15 +23,17 @@
     grid-template-rows: auto 1fr auto;
     gap: 24px;
     width: 100%;
-    min-height: calc(100vh - 200px);
+    min-height: calc(100vh - #{$header-height} - 80px);
     position: relative;
   }
 
+  // Ko'rsatma chap ustunda, natija oynasi o'ng ustunda — ustma-ust tushmaydi
   &__instructions {
-    grid-column: 1 / -1;
+    grid-column: 1;
     grid-row: 1;
     display: flex;
-    justify-content: center;
+    justify-content: flex-start;
+    align-items: center;
     width: 100%;
   }
 
@@ -39,11 +41,14 @@
     font-family: var(--font-family);
     font-weight: 600;
     font-size: 24px;
-    text-align: center;
+    text-align: left;
     color: #fff;
     margin: 0;
     line-height: 1.4;
-    width: 423px;
+    max-width: 100%;
+
+    &.is-error { color: #ff6b6b; }
+    &.is-done { color: #4CAF50; }
   }
 
   &__display {
@@ -54,9 +59,8 @@
   }
 
   &__display-box {
-    border-radius: 10px;
-    width: 189px;
-    height: 176px;
+    border-radius: 12px;
+    width: 270px;
     background: #fff;
     padding: 20px;
   }
@@ -72,8 +76,9 @@
   &__display-title {
     font-family: var(--font-family);
     font-weight: 600;
-    font-size: 14px;
-    color: #333;
+    font-size: 16px;
+    color: #252525;
+    margin: 0 0 8px;
   }
 
   &__display-content {
@@ -84,22 +89,23 @@
   }
 
   &__display-icon {
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
     object-fit: contain;
   }
 
   &__display-value {
     font-family: 'Poppins', sans-serif;
     font-weight: 600;
-    font-size: 16px;
+    font-size: 28px;
     color: #252525;
     border: none;
     outline: none;
     background: transparent;
-    width: 40px;
+    min-width: 48px;
     padding: 0;
     text-align: left;
+    font-variant-numeric: tabular-nums;
 
     &::placeholder {
       color: #999;
@@ -120,13 +126,14 @@
   &__display-separator {
     font-family: 'Poppins', sans-serif;
     font-weight: 600;
-    font-size: 18px;
+    font-size: 28px;
     color: #252525;
   }
 
   &__display-unit {
     font-weight: 600;
-    font-size: 14px;
+    font-size: 16px;
+    margin-left: 4px;
     line-height: 121%;
     color: #333;
   }

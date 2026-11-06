@@ -206,10 +206,12 @@ def handle_bp_frame(text):
     parsed = parse_bp_result(text)
     if parsed is None:
         print(f"⚠️ Tonometr natijasini o'qib bo'lmadi: {text!r}")
+        bp_cache = {**bp_cache, "error": "parse"}   # frontend qayta urinadi
         return
     sys_val, dia, pulse, code = parsed
     if code not in BP_OK_CODES:
         print(f"⚠️ Tonometr xato kodi M{code}: {text!r}")
+        bp_cache = {**bp_cache, "error": f"M{code}"}  # masalan M06 — manjeta taqilmagan
         return
     bp_cache = {"systolic": str(sys_val), "diastolic": str(dia), "pulse": str(pulse)}
     print(f"✅ ДАННЫЕ ПОЛУЧЕНЫ: {bp_cache}")
@@ -413,6 +415,8 @@ def measure_temperature():
 
 @app.get("/start-bp")
 def start_bp():
+    if ser_bp is None:
+        return JSONResponse(status_code=503, content={"detail": "Tonometr porti ochilmagan"})
     global bp_cache, raw_accumulator
     bp_cache = {"systolic": "0", "diastolic": "0", "pulse": "0"}
     raw_accumulator = ""
