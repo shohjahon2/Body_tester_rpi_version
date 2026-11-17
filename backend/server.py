@@ -51,7 +51,7 @@ log = logging.getLogger("bodytester.server")
 # Bo'y      J10  UART2  GPIO4 TX / GPIO5 RX   -> /dev/ttyAMA2  (dtoverlay=uart2)
 # Bosim     J13  UART3  GPIO8 TX / GPIO9 RX   -> /dev/ttyAMA3  (dtoverlay=uart3)
 # Printer   J16  UART4  GPIO12 TX / GPIO13 RX -> /dev/ttyAMA4  (dtoverlay=uart4)
-# Vazn      J19  HX711  CLK GPIO2, DAT GPIO3  -> /dev/gpiochip0
+# Vazn      J19  HX711  CLK GPIO3, DAT GPIO2  -> /dev/gpiochip0  (2026-11-17 qayta ulangan, U6 chetlab)
 # Harorat   J6   I2C3   SDA GPIO6, SCL GPIO7  -> /dev/i2c-3    (dtoverlay=i2c3-pi5)
 # SpO2      J8   I2C1   SDA GPIO10, SCL GPIO11 -> /dev/i2c-1   (dtoverlay=i2c1-pi5,pins_10_11)
 # NV10      J18  PC817 orqali GPIO15 (ichki pull-up)            -> bill_acceptor.py
@@ -60,8 +60,8 @@ log = logging.getLogger("bodytester.server")
 HEIGHT_PORT = "/dev/ttyAMA2"
 BP_PORT = "/dev/ttyAMA3"
 HX711_CHIP = "/dev/gpiochip0"
-HX711_DAT = 3
-HX711_CLK = 2
+HX711_DAT = 2
+HX711_CLK = 3
 I2C_TEMP_BUS = 3
 I2C_OX_BUS = 1
 
@@ -95,7 +95,7 @@ try:
 except Exception as e:
     print(f"❌ Tonometr ({BP_PORT}): {e}")
 try:
-    hx = HX711(dat_pin=HX711_DAT, clk_pin=HX711_CLK, chip_path=HX711_CHIP, factor=14950.0)  # Весы (J19)
+    hx = HX711(dat_pin=HX711_DAT, clk_pin=HX711_CLK, chip_path=HX711_CHIP, factor=8682.4)  # Весы (J19); 2026-11-17 kalibrovka: 4.96 kg tosh, 3.3V
     hx.tare()
     print("✅ Tarozi tayyor")
 except Exception as e:
@@ -287,9 +287,9 @@ def height_from_mm(mm):
 
 
 def read_weight_kg():
-    """HX711 dan bitta vazn (kg). HX711 javob bermasa (read_raw 0) — None."""
+    """HX711 dan bitta vazn (kg). HX711 javob bermasa — None."""
     raw = hx.read_raw(timeout_s=0.15)  # HX711 ~10 marta/s o'lchaydi
-    if raw == 0:
+    if raw is None:
         return None
     return (raw - hx.offset) / hx.factor
 

@@ -36,12 +36,12 @@ flowchart LR
     UART2 <--> U6
     UART3 <--> U6
     UART4 <--> U6
-    G23 <--> U6
+    G23 <-- "qayta ulangan, U6 siz" --> U8
 
     U6 <--> J10[J10 Bo'y o'lchagich<br/>DYP-H01]
     U6 <--> J13[J13 Tonometr<br/>UN300C]
     U6 <--> J16[J16 Chek printeri<br/>HS-QR24]
-    U6 <--> U8[U8 HX711] <--> J19[J19 Tenzodatchik<br/>tarozi]
+    U8[U8 HX711<br/>3.3V] <--> J19[J19 Tenzodatchik<br/>tarozi]
 
     I2C3 <--> J6[J6 Harorat<br/>MLX90614]
     I2C1 <--> J8[J8 Pulsoksimetr<br/>MAX3010x]
@@ -54,7 +54,7 @@ flowchart LR
 | Bo'y o'lchagich DYP-H01 | **J10** | UART2, 9600 | TX GPIO4, RX GPIO5 | `/dev/ttyAMA2` | `server.py` |
 | Tonometr UN300C | **J13** | UART3, 4800 | TX GPIO8, RX GPIO9 | `/dev/ttyAMA3` | `server.py` |
 | Chek printeri HS-QR24 | **J16** | UART4, 9600, ESC/POS | TX GPIO12, RX GPIO13 | `/dev/ttyAMA4` | `receipt_printer.py` |
-| Tarozi (HX711) | **J19** | 2 simli (CLK/DAT) | CLK GPIO2, DAT GPIO3 | `/dev/gpiochip0` | `hx711_weight_sensor.py` |
+| Tarozi (HX711) | **J19** | 2 simli (CLK/DAT), **qayta ulangan** | CLK GPIO3, DAT GPIO2 | `/dev/gpiochip0` | `hx711_weight_sensor.py` |
 | Harorat MLX90614 (0x5A) | **J6** | I2C3 | SDA GPIO6, SCL GPIO7 | `/dev/i2c-3` | `server.py` |
 | Pulsoksimetr (0x57) | **J8** | I2C1 | SDA GPIO10, SCL GPIO11 | `/dev/i2c-1` | `server.py` |
 | Kupyura qabul qiluvchi NV10 | **J18** | impuls, optron orqali | GPIO15 (ichki pull-up) | `/dev/gpiochip0` | `bill_acceptor.py` |
@@ -118,18 +118,42 @@ keyingi chek uchun oldindan bosib qo'yiladi (`receipt_printer.py`).
 
 ### J19 — Tarozi (tenzodatchik → U8 HX711 moduli)
 
+**Asl loyiha (ishlamaydi):** U8 5V dan, CLK/DAT U6 ning B8/B7 kanallari orqali
+(≈9 sm ichki qatlam In2.Cu dorojka) GPIO2/GPIO3 ga borardi. U6 (TXS0108E) ning
+7-kanali HX711 DAT LOW bo'lganda **o'z-o'zidan tebranadi** (CLK bermasdan
+~70 000 o'zgarish/s) — bitlar buziladi, ayniqsa yuk qo'yilganda.
+
+**Hozirgi ulanish (2026-11-17, qo'lda qayta ishlangan):**
+
 ```
- Tenzodatchik   J19 (JST PH 4)    U8 HX711 moduli         U6 TXS0108E          CM5
+ Tenzodatchik   J19 (JST PH 4)    U8 HX711 moduli          qo'shimcha simlar          CM5
               ┌───┬─────┐        ┌──────────┐
-  qizil  ─────│ 1 │ E+  │────────│ E+   VDD │── +5V
-  qora   ─────│ 2 │ E-  │────────│ E-   GND │── GND
-  oq     ─────│ 3 │ A-  │────────│ A-   CLK │── B8 (12) ⇄ A8 (9) ── GPIO2 (modul pin 58)
-  yashil ─────│ 4 │ A+  │────────│ A+   DAT │── B7 (13) ⇄ A7 (8) ── GPIO3 (modul pin 56)
+  qizil  ─────│ 1 │ E+  │────────│ E+   VDD │── (7-pin kesilgan) ── U6 VA, pin 1 (+3.3V)
+  qora   ─────│ 2 │ E-  │────────│ E-   GND │── GND (o'zgarmagan)
+  oq     ─────│ 3 │ A-  │────────│ A-   CLK │── (8-pin kesilgan) ── U6 pin 8 plata tomoni ── GPIO3 (modul pin 56)
+  yashil ─────│ 4 │ A+  │────────│ A+   DAT │── (9-pin kesilgan) ── U6 pin 9 plata tomoni ── GPIO2 (modul pin 58)
               └───┴─────┘        └──────────┘
+           E+ ↔ E− orasida elektrolit kondensator (E+ regulyatori tebranmasligi uchun)
 ```
-HX711 platada 5V bilan ishlaydi, shuning uchun CLK/DAT ham U6 orqali o'tadi.
-Kodda: `HX711(dat_pin=3, clk_pin=2, chip_path="/dev/gpiochip0")`, koeffitsient 14950.
-Tenzodatchik simlari rangi ishlab chiqaruvchiga qarab farq qilishi mumkin.
+
+Qayta ishlash:
+- U8 header pinlari **7, 8, 9** modul va plata orasidan kesilgan, modul tomoniga sim payvandlangan.
+- U6 header pinlari **8 va 9** kesilgan — TXS0108E ning A7/A8 kanallari GPIO2/3 dan uzilgan.
+  U8 simlari U6 pin 8/9 ning **plata tomonidagi** qoldiqlariga payvandlangan.
+- Simlar loyihadagiga nisbatan **teskari** ulangan: CLK → GPIO3, DAT → GPIO2.
+- U8 3.3V dan ishlaydi, shuning uchun sath o'zgartirgich kerak emas.
+- E+ ↔ E− orasidagi kondensatorsiz 400 Ω tenzodatchik ulanganda HX711 regulyatori tebranib, chip javob bermaydi.
+
+Kodda: `HX711(dat_pin=2, clk_pin=3, chip_path="/dev/gpiochip0")`, koeffitsient **8682.4**
+(vaqtinchalik: 4.96 kg tosh bilan, tenzodatchik hali joyiga o'rnatilmagan; 300 kg datchik
+joyiga qo'yilgach 20–80 kg yuk bilan qayta kalibrlash kerak).
+Drayver bitni CLK tushgandan **keyin** o'qiydi: CLK HIGH paytida CLK DAT liniyasiga
+o'tadi (DAT HIGH ko'rinadi). Shovqin ≈ ±30 g.
+
+Tenzodatchik (1 dona, 300 kg, 4 simli): qizil–qora 400 Ω (E), oq–yashil 384 Ω (A).
+
+**Keyingi plata reviziyasida:** U8 VDD ni +3.3V ga, CLK/DAT ni U6 siz to'g'ridan-to'g'ri
+GPIO ga ulang, modulni CM5 ga yaqin joylashtiring, E+/E− ga 10–47 µF kondensator qo'ying.
 
 ### J6 — Harorat datchigi (MLX90614, I2C 0x5A)
 
@@ -189,8 +213,8 @@ A tomoni CM5 (3.3V), B tomoni datchiklar (5V). `VA` = +3.3V, `VB` = +5V, `OE` = 
 | A4 (5) | UART3_TX | GPIO8 | ⇄ | B4 (16) | J13.4 |
 | A5 (6) | UART4_RX | GPIO13 | ⇄ | B5 (15) | J16.3 |
 | A6 (7) | UART4_TX | GPIO12 | ⇄ | B6 (14) | J16.4 |
-| A7 (8) | "58" | GPIO3 | ⇄ | B7 (13) | U8 DAT |
-| A8 (9) | "56" | GPIO2 | ⇄ | B8 (12) | U8 CLK |
+| A7 (8) | "58" | GPIO3 | ⇄ | B7 (13) | U8 DAT — **pin kesilgan, ishlatilmaydi** |
+| A8 (9) | "56" | GPIO2 | ⇄ | B8 (12) | U8 CLK — **pin kesilgan, ishlatilmaydi** |
 
 > Sxemada GPIO2/3 tarmoqlari `56` va `58` deb nomlangan — bu **modul pin
 > raqamlari teskari** yozilgan: tarmoq `58` aslida modul pin 56 (GPIO3),
@@ -203,8 +227,8 @@ A tomoni CM5 (3.3V), B tomoni datchiklar (5V). `VA` = +3.3V, `VB` = +5V, `OE` = 
 
 | GPIO | Modul pin | Vazifa | Ulagich |
 |---|---|---|---|
-| GPIO2 | 58 | HX711 CLK (U6 orqali) | J19 |
-| GPIO3 | 56 | HX711 DAT (U6 orqali) | J19 |
+| GPIO2 | 58 | HX711 DAT (to'g'ridan-to'g'ri sim) | J19 |
+| GPIO3 | 56 | HX711 CLK (to'g'ridan-to'g'ri sim) | J19 |
 | GPIO4 | 54 | UART2 TX | J10 |
 | GPIO5 | 34 | UART2 RX | J10 |
 | GPIO6 | 30 | I2C3 SDA | J6 |
@@ -232,8 +256,8 @@ A tomoni CM5 (3.3V), B tomoni datchiklar (5V). `VA` = +3.3V, `VB` = +5V, `OE` = 
                                                                 │
                                                                F1 saqlagich
                                                                 │
-                                                               +5V ─ CM5, J1 USB-C, J10, U6 VB, U8 HX711, J7 ventilyator
- CM5 ichki stabilizatori ─ +3.3V ─ J6, J8, U6 VA/OE
+                                                               +5V ─ CM5, J1 USB-C, J10, U6 VB, J7 ventilyator
+ CM5 ichki stabilizatori ─ +3.3V ─ J6, J8, U6 VA/OE, U8 HX711 (qayta ulangan)
 ```
 
 ## 6. Boshqa ulagichlar

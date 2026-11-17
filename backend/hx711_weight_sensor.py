@@ -2,7 +2,7 @@ import gpiod
 import time
 
 class HX711:
-    def __init__(self, dat_pin=3, clk_pin=2, chip_path='/dev/gpiochip0', factor=14950.0):
+    def __init__(self, dat_pin=2, clk_pin=3, chip_path='/dev/gpiochip0', factor=14950.0):
         try:
             self.chip = gpiod.Chip(chip_path)
         except FileNotFoundError:
@@ -32,43 +32,57 @@ class HX711:
             }
         )
 
+    def _wait_us(self, us):
+        t = time.perf_counter() + us / 1e6
+        while time.perf_counter() < t:
+            pass
+
     def read_raw(self, timeout_s=1.0):
-        # Ждем, пока датчик будет готов (DAT перейдет в LOW/INACTIVE).
-        # Javob bo'lmasa 0 qaytaradi.
+        """Bitta 24-bit o'lchov. HX711 javob bermasa None qaytaradi.
+
+        Bit CLK tushgandan KEYIN o'qiladi: CM5IO platasida CLK HIGH paytida
+        DAT liniyasiga CLK "o'tadi" (CLK HIGH da DAT ham HIGH ko'rinadi),
+        CLK LOW bo'lgach esa haqiqiy bit turadi.
+        """
         timeout = time.time() + timeout_s
         while self.dat_line.get_value(self.dat_pin) == gpiod.line.Value.ACTIVE:
             if time.time() > timeout:
-                return 0
+                return None
 
+        HIGH, LOW = gpiod.line.Value.ACTIVE, gpiod.line.Value.INACTIVE
         val = 0
         for _ in range(24):
-            # Подаем HIGH на CLK
-            self.clk_line.set_value(self.clk_pin, gpiod.line.Value.ACTIVE)
-            
-            # Читаем бит
-            if self.dat_line.get_value(self.dat_pin) == gpiod.line.Value.ACTIVE:
-                val = (val << 1) | 1
-            else:
-                val = (val << 1) | 0
-            
-            # Подаем LOW на CLK
-            self.clk_line.set_value(self.clk_pin, gpiod.line.Value.INACTIVE)
+            self.clk_line.set_value(self.clk_pin, HIGH)
+            self.clk_line.set_value(self.clk_pin, LOW)
+            self._wait_us(2)
+            bit = self.dat_line.get_value(self.dat_pin) == HIGH
+            val = (val << 1) | bit
 
-        # 25-й импульс (Gain 128)
-        self.clk_line.set_value(self.clk_pin, gpiod.line.Value.ACTIVE)
-        self.clk_line.set_value(self.clk_pin, gpiod.line.Value.INACTIVE)
+        # 25-impuls: keyingi o'lchov uchun A kanal, gain 128
+        self.clk_line.set_value(self.clk_pin, HIGH)
+        self.clk_line.set_value(self.clk_pin, LOW)
 
-        # Обработка отрицательных чисел
         return val - 0x1000000 if val & 0x800000 else val
 
+    def read_median(self, n=5, timeout_s=1.0):
+        """n ta o'qishning medianasi (yakka xatolarni chiqarib tashlaydi). Javob yo'q bo'lsa None."""
+        vals = [v for v in (self.read_raw(timeout_s) for _ in range(n)) if v is not None]
+        if not vals:
+            return None
+        vals.sort()
+        return vals[len(vals) // 2]
+
     def tare(self, times=10):
-        total = 0
-        for _ in range(times):
-            total += self.read_raw()
-        self.offset = total / times
+        """Bo'sh tarozi nol nuqtasi. HX711 javob bermasa RuntimeError."""
+        v = self.read_median(times)
+        if v is None:
+            raise RuntimeError("HX711 javob bermayapti (DAT LOW bo'lmadi)")
+        self.offset = v
 
     def get_weight(self):
         val = self.read_raw()
+        if val is None:
+            return None
         return (val - self.offset) / self.factor
 
     def cleanup(self):
