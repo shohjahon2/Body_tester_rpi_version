@@ -17,7 +17,10 @@ class HX711:
         self.dat_line = self.chip.request_lines(
             config={
                 self.dat_pin: gpiod.LineSettings(
-                    direction=gpiod.line.Direction.INPUT
+                    direction=gpiod.line.Direction.INPUT,
+                    # CM5IO (qayta ulangan): DAT faqat ichki pull-down bilan to'g'ri
+                    # o'qiladi; pull-up/AS_IS da doim HIGH ko'rinadi.
+                    bias=gpiod.line.Bias.PULL_DOWN,
                 )
             }
         )
