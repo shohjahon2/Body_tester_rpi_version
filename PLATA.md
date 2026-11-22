@@ -306,3 +306,65 @@ i2cdetect -y -r 1         # 57 — pulsoksimetr
 ```
 
 Barcha pinlar kodda bir joyda: `backend/server.py` boshidagi `PINLAR` bloki.
+
+---
+
+## 8. Kamera va yuz tanish (2026-11-22)
+
+### USB kamera
+
+- Kamera: **Xmedia "Webcam gadget"** (`4653:3344`), UVC, MJPG 1280×720 @ 25 fps, ichida mikrofon bor.
+- J2 ning ikkala porti ham ishlaydi, VBUS ikkalasida ham bor (PCB: A1/B1 → F1 → +5V, 0.23 mm dorojka).
+  Tekshiruvda kamera B portda (xhci-hcd.1), sensorli ekran A portda (xhci-hcd.0) edi.
+- Kamera ulanganda EXT5V 5.19 V → 5.08 V ga tushadi, quvvat yetishmasligi yo'q (`vcgencmd get_throttled` = 0x0).
+- Avval "kamera yonmayapti" deyilgani plata nosozligi emas edi — kamera ulanmagan / kontakt yomon bo'lgan.
+
+### Chromium kamerani ochmasligi
+
+Chromium 156 kamerani PipeWire + xdg-desktop-portal orqali ochishga urinadi va bu platada
+**osilib qoladi**: `enumerateDevices()` / `getUserMedia()` hech qachon javob bermaydi,
+ekranda kamera tasviri chiqmaydi. Yechim — PipeWire kamerani o'chirish:
+
+```bash
+chromium --start-fullscreen \
+  --use-fake-ui-for-media-stream \
+  --disable-features=WebRtcPipeWireCamera \
+  http://localhost:3000
+```
+
+`--use-fake-ui-for-media-stream` kamera ruxsatini so'ramasdan beradi (kiosk uchun).
+Bu bayroqlar hali avtomatik ishga tushirishga qo'shilmagan.
+
+### Yuz tanish
+
+- Brauzer (face-api.js TinyFaceDetector) har 300 ms da yuz bor-yo'qligini tekshiradi;
+  yuz to'g'ri turgan 2 ta ketma-ket kadrdan keyin `POST /face/identify` ga yuboradi.
+- Backend InsightFace **buffalo_l** modeli bilan 512 o'lchamli vektor hisoblaydi
+  (CM5 da ~1.3 s / kadr). Model `~/.insightface/models/buffalo_l` da (326 MB),
+  birinchi ishlatilganda GitHub'dan o'zi yuklanadi — yangi platada internet kerak.
+- Avval lokal keshdan (`backend/face_cache.sqlite3`), topilmasa serverdan qidiriladi.
+
+Oqim:
+
+| `/face/identify` javobi | Ekranda |
+|---|---|
+| `found` | "Bu sizmisiz? [ism]" — "Ha" yoki 6 s dan keyin o'lchovlarga |
+| `not_found` | yangi mijoz: kadr saqlanadi → ism → tug'ilgan sana → jins → `POST /face/enroll` |
+| "Yo'q, men emasman" | yangi mijoz sifatida davom etadi |
+| `no_face` / `ambiguous` / `error` / `not_configured` | hech narsa, skanerlash davom etadi |
+
+O'lchovlar oxirida `POST /submit` bilan `patient_id` ga yuboriladi; internet bo'lmasa
+`pending_measurements.json` navbatiga yoziladi va keyin o'zi ketadi.
+Mehmon rejimida serverga hech narsa yuborilmaydi.
+
+### Server bilan aloqa — HOZIR YO'Q
+
+1. `backend/.env` yo'q → `BODYTESTER_SERIAL` / `BODYTESTER_SECRET` o'rnatilmagan.
+   Backend `⚠️ Backend'ga yuborish o'chiq` deb yozadi, `/face/identify` doim
+   `not_configured` qaytaradi → yangi mijoz ism kiritish oynasiga **o'ta olmaydi**,
+   faqat "Mehmon" rejimi ishlaydi.
+2. Koddagi `https://bodytester-microservice.bodytester.uz/api` DNS da **mavjud emas**
+   (NXDOMAIN; README dagi `bodytester-microservice.uz` ham). `bodytester.uz` o'zi ishlaydi.
+
+Kerak: haqiqiy API manzili + qurilma seriya raqami va `dsk_…` kaliti → `backend/.env`
+(namuna: `backend/.env.example`).
