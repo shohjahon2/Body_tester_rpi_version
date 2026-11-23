@@ -8,7 +8,7 @@ syncs patients/measurements with the Bodytester clinic cloud API.
 ```
 ┌─────────────────┐  HTTP (localhost:8000)  ┌──────────────────────┐  HTTPS   ┌────────────────────────────┐
 │  React frontend  │ ───────────────────────▶│  Python/FastAPI      │ ───────▶ │ Bodytester clinic backend  │
-│  (kiosk screen)  │◀─────────────────────── │  backend (this repo) │◀──────── │ bodytester-microservice.uz │
+│  (kiosk screen)  │◀─────────────────────── │  backend (this repo) │◀──────── │ backend-micro.bodytester.uz │
 └─────────────────┘                          └──────────┬───────────┘          └────────────────────────────┘
                                                           │ serial / I2C / GPIO
                                                           ▼
@@ -81,7 +81,7 @@ frontend never sees the clinic's URL, token, or device secret.
 
 ## 🔌 Backend ↔ Clinic API integration
 
-Base URL: `https://bodytester-microservice.bodytester.uz/api` (kiosk API
+Base URL: `https://backend-micro.bodytester.uz/api` (kiosk API
 contract; see `backend/bodytester_api.py` header comments for section
 references). Configured via `backend/.env`:
 

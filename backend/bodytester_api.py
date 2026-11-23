@@ -29,7 +29,7 @@ log = logging.getLogger("bodytester")
 MODEL_VERSION = "arcface-buffalo_l"
 EMBEDDING_DIM = 512
 
-DEFAULT_API_URL = "https://bodytester-microservice.bodytester.uz/api"
+DEFAULT_API_URL = "https://backend-micro.bodytester.uz/api"
 
 # Server tokeni 30 daqiqa yashaydi — chegarada uzilib qolmaslik uchun
 # oldinroq yangilaymiz.

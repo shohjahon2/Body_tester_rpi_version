@@ -357,14 +357,14 @@ O'lchovlar oxirida `POST /submit` bilan `patient_id` ga yuboriladi; internet bo'
 `pending_measurements.json` navbatiga yoziladi va keyin o'zi ketadi.
 Mehmon rejimida serverga hech narsa yuborilmaydi.
 
-### Server bilan aloqa — HOZIR YO'Q
+### Server bilan aloqa (2026-11-23 holati)
 
-1. `backend/.env` yo'q → `BODYTESTER_SERIAL` / `BODYTESTER_SECRET` o'rnatilmagan.
-   Backend `⚠️ Backend'ga yuborish o'chiq` deb yozadi, `/face/identify` doim
-   `not_configured` qaytaradi → yangi mijoz ism kiritish oynasiga **o'ta olmaydi**,
-   faqat "Mehmon" rejimi ishlaydi.
-2. Koddagi `https://bodytester-microservice.bodytester.uz/api` DNS da **mavjud emas**
-   (NXDOMAIN; README dagi `bodytester-microservice.uz` ham). `bodytester.uz` o'zi ishlaydi.
+1. API manzili o'zgardi: **`https://backend-micro.bodytester.uz/api`** (koddagi standart
+   manzil yangilandi). Eski `bodytester-microservice.bodytester.uz` DNS da yo'q edi.
+   `POST /api/clinic/devices/token/` ishlaydi (`serial_number` + `secret`).
+   `/swagger/` admin login talab qiladi.
+2. Qurilma seriya raqami: **`BT-001`** → platadagi `backend/.env` ga yozilgan.
+3. Qoldi: `BODYTESTER_SECRET` (`dsk_…` kaliti) — backend dasturchisidan olinadi va
+   `backend/.env` ga qo'yiladi. Kalitsiz yuborish o'chiq, faqat "Mehmon" rejimi ishlaydi.
 
-Kerak: haqiqiy API manzili + qurilma seriya raqami va `dsk_…` kaliti → `backend/.env`
-(namuna: `backend/.env.example`).
+(namuna: `backend/.env.example`; `backend/.env` git'ga tushmaydi).
