@@ -13,6 +13,7 @@ import WeightHeightMeasurement from './pages/WeightHeightMeasurement';
 import OxygenMeasurement from './pages/OxygenMeasurement';
 import BloodPressureMeasurement from './pages/BloodPressureMeasurement';
 import Success from './pages/Success';
+import Admin from './pages/Admin';
 
 function App() {
   return (
@@ -31,6 +32,7 @@ function App() {
             <Route path="/measurement/oxygen" element={<OxygenMeasurement />} />
             <Route path="/measurement/blood-pressure" element={<BloodPressureMeasurement />} />
             <Route path="/success" element={<Success />} />
+            <Route path="/admin" element={<Admin />} />
           </Routes>
         </MainLayout>
       </div>

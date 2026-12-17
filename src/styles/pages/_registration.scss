@@ -2,7 +2,7 @@
 
 .registration {
   width: 100%;
-  padding: 12px 190px; // sahifa 1024x768 ga sig'sin (pastdagi tugma kesilmasin)
+  padding: 12px 140px; // sahifa 1024x768 ga sig'sin (pastdagi tugma kesilmasin); kamera 650px sig'ishi uchun 190 -> 140
   display: flex;
   align-items: center;
   justify-content: center;
@@ -24,7 +24,7 @@
     justify-content: center;
     gap: 22px;
     width: 100%;
-    max-width: 600px;
+    max-width: 650px;
   }
 
   &__title {
@@ -45,11 +45,14 @@
     gap: 24px;
   }
 
+  // Kamera oynasi: balandligi avvalgidek (500x375 dagi 375), kengligi
+  // chap va o'ngdan 15% dan kengaytirilgan: 500 * 1.3 = 650 -> 650x375.
   &__video-wrapper {
     position: relative;
     width: 100%;
-    max-width: 500px;
-    aspect-ratio: 4/3;
+    max-width: 650px;
+    aspect-ratio: 26/15;
+    container-type: size; // burilgan video o'lchami uchun (cqw/cqh)
     border-radius: 16px;
     overflow: hidden;
     box-shadow: 0 0 30px rgba(84, 255, 255, 0.3);
@@ -60,6 +63,27 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+
+    // Kamera yon o'rnatilgan (Registration.jsx CAMERA_ROTATION). Element
+    // eni va bo'yi almashtiriladi (eni = o'ram balandligi, bo'yi = o'ram
+    // eni), burilgandan keyin o'ramni aniq to'ldiradi.
+    //
+    // scaleX(-1) — ko'zgu: odam boshini chapga qimirlatsa ekranda ham
+    // chapga ketsin (oldin teskari — o'ngga ketardi). Ekran koordinatasida
+    // aks etishi uchun rotate'dan CHAPDA turadi. Faqat ko'rinish:
+    // yuz aniqlash va serverga ketadigan kadr ko'zgusiz qoladi.
+    &--rot90,
+    &--rot270 {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 100cqh;
+      height: 100cqw;
+    }
+    &--rot0 { transform: scaleX(-1); }
+    &--rot90 { transform: translate(-50%, -50%) scaleX(-1) rotate(90deg); }
+    &--rot270 { transform: translate(-50%, -50%) scaleX(-1) rotate(-90deg); }
+    &--rot180 { transform: scaleX(-1) rotate(180deg); }
   }
 
   &__camera-overlay {
@@ -74,6 +98,15 @@
     justify-content: center;
   }
 
+  &__countdown {
+    position: absolute;
+    font-size: 140px;
+    font-weight: 700;
+    color: #54ffff;
+    text-shadow: 0 0 30px rgba(84, 255, 255, 0.9), 0 0 6px #000;
+    animation: countdownPop 1s ease-out;
+  }
+
   &__camera-frame {
     width: 80%;
     height: 80%;
@@ -86,8 +119,8 @@
   &__photo-wrapper {
     position: relative;
     width: 100%;
-    max-width: 500px;
-    aspect-ratio: 4/3;
+    max-width: 650px;
+    aspect-ratio: 26/15;
     border-radius: 16px;
     overflow: hidden;
     box-shadow: 0 0 30px rgba(84, 255, 255, 0.3);
@@ -403,5 +436,50 @@
   50% {
     opacity: 0.7;
     box-shadow: 0 0 30px rgba(84, 255, 255, 0.8);
+  }
+}
+
+@keyframes countdownPop {
+  0% { transform: scale(1.6); opacity: 0; }
+  30% { transform: scale(1); opacity: 1; }
+  100% { transform: scale(0.9); opacity: 0.85; }
+}
+
+// Ism kiritish holati (rasm olingan, yangi bemor): ekran 1024x600 —
+// sarlavha yashiriladi, rasm kichik, ism maydoni yonida, pastda ekran
+// klaviaturasi (src/components/OnScreenKeyboard.jsx).
+.registration--naming {
+  align-items: flex-start;
+  padding-top: 4px;
+
+  .registration__title { display: none; }
+  .registration__content { gap: 10px; max-width: 760px; }
+  .registration__name-section { gap: 10px; }
+  .registration__buttons { gap: 12px; }
+  .registration__button { padding: 10px 28px; }
+}
+
+.registration__name-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+
+  .registration__name-input-wrapper { flex: 1; }
+}
+
+.registration__photo-wrapper--thumb {
+  flex: 0 0 auto;
+  width: 120px;
+  max-width: 120px;
+  aspect-ratio: 4/3;
+  border-radius: 10px;
+
+  .registration__retake-button {
+    top: 4px;
+    right: 4px;
+    width: 28px;
+    height: 28px;
+    font-size: 13px;
   }
 }

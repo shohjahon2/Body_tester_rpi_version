@@ -1,0 +1,13 @@
+[Unit]
+Description=Bodytester frontend (React dev server, hot reload — faqat dasturlash uchun)
+Conflicts=bodytester-frontend.service
+
+[Service]
+WorkingDirectory=%h/repos/Body_tester_rpi_version
+Environment=BROWSER=none
+Environment=CI=true
+ExecStart=/usr/bin/npm start
+Restart=on-failure
+RestartSec=5
+StandardOutput=append:%h/bodytester-frontend.log
+StandardError=append:%h/bodytester-frontend.log

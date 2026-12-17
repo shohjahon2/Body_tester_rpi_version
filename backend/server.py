@@ -9,7 +9,7 @@ import numpy as np
 import requests
 import threading
 from typing import Optional
-from fastapi import FastAPI
+from fastapi import FastAPI, Header
 from fastapi.responses import JSONResponse, HTMLResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -21,6 +21,9 @@ from bill_acceptor import BillAcceptor
 import bodytester_api as bt
 import face_cache
 import face_recognition
+import photo_upload
+import admin_auth
+import subprocess
 import receipt_printer
 
 
@@ -66,7 +69,7 @@ I2C_TEMP_BUS = 3
 I2C_OX_BUS = 1
 
 # --- НАСТРОЙКИ ---
-MAX_DISTANCE = 2000
+MAX_DISTANCE = 2063  # mm, datchik balandligi; 2026-12-16 kalibrovka: 187 sm odam -> 193 mm (eski 2000)
 ADDR_OX = 0x57
 FINGER_THRESHOLD = 5000
 S, E = b'\x02', b'\x03'
@@ -94,9 +97,27 @@ try:
     print("✅ Tonometr porti ochildi")
 except Exception as e:
     print(f"❌ Tonometr ({BP_PORT}): {e}")
+ZERO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "hx711_zero.txt")
+hx = None
 try:
-    hx = HX711(dat_pin=HX711_DAT, clk_pin=HX711_CLK, chip_path=HX711_CHIP, factor=8682.4)  # Весы (J19); 2026-11-17 kalibrovka: 4.96 kg tosh, 3.3V
+    hx = HX711(dat_pin=HX711_DAT, clk_pin=HX711_CLK, chip_path=HX711_CHIP, factor=17140.0)  # Весы (J19); 2026-12-15 kalibrovka: aniq 5 kg yuk, raw 98797 -> 184500; eski 14930
     hx.tare()
+    # Saqlangan nol (bo'sh tarozi). Ishga tushishda tarozida kimdir tursa,
+    # yangi tare noto'g'ri bo'ladi (2026-12-15: -85 kg holati) — bunday
+    # holda saqlangan nol ishlatiladi. Yangi tare saqlangan noldan
+    # ZERO_MAX_DRIFT_KG gacha farq qilsa — bo'sh deb hisoblanib, saqlanadi.
+    ZERO_MAX_DRIFT_KG = 1.5
+    try:
+        saved_zero = int(open(ZERO_FILE).read().strip())
+    except (OSError, ValueError):
+        saved_zero = None
+    drift_kg = None if saved_zero is None else (hx.offset - saved_zero) / hx.factor
+    if drift_kg is not None and abs(drift_kg) > ZERO_MAX_DRIFT_KG:
+        print(f"⚠️ Tarozi ishga tushishda bo'sh emas ({drift_kg:+.1f} kg) — saqlangan nol ishlatildi")
+        hx.offset = saved_zero
+    else:
+        with open(ZERO_FILE, "w") as f:
+            f.write(str(hx.offset))
     print("✅ Tarozi tayyor")
 except Exception as e:
     print(f"❌ Tarozi (HX711): {e}")
@@ -147,6 +168,14 @@ QUEUE_PATH = os.getenv(
     os.path.join(os.path.dirname(os.path.abspath(__file__)), "pending_measurements.json"),
 )
 measurement_queue = bt.MeasurementQueue(api_client, QUEUE_PATH) if api_client else None
+
+# Bemor rasmi navbati ("bemor rasmini yuborish" hujjati) — diskda.
+PHOTO_QUEUE_DIR = os.getenv(
+    "BODYTESTER_PHOTO_QUEUE_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "photo_queue"),
+)
+photo_queue = photo_upload.PhotoQueue(api_client, PHOTO_QUEUE_DIR) if api_client else None
+frames = photo_upload.FrameStore()
 
 # --- Yuz keshi (Kiosk API qo'llanmasi, 5-bo'lim) ---
 # Kesh mavjud bo'lmagan client bilan ham ishlaydi (bo'sh qoladi, find_match
@@ -254,6 +283,8 @@ async def startup_event():
     # BODYTESTER: yuborilmagan o'lchovlarni internet qaytganda yuborish
     if measurement_queue is not None:
         measurement_queue.start_worker(interval=30)
+    if photo_queue is not None:
+        photo_queue.start_worker()
 
 # --- ЭНДПОИНТЫ ---
 
@@ -580,6 +611,7 @@ class FaceIdentifyRequest(BaseModel):
 
 class FaceEnrollRequest(BaseModel):
     embedding: list
+    frame_id: Optional[str] = None   # /face/identify bergan kadr — rasm uchun
     quality_score: Optional[float] = None
     first_name: Optional[str] = None
     last_name: Optional[str] = None
@@ -614,6 +646,21 @@ def face_identify(req: FaceIdentifyRequest):
     except (ValueError, TypeError) as e:
         log.warning("Rasmni saqlab bo'lmadi: %s", e)
 
+    # Shu kadrning o'zi bemor rasmi bo'ladi (hujjat, 3-bo'lim, 2-qadam).
+    # Darhol yuborilmaydi — bemor tasdiqlaganda (/face/photo) yoki
+    # enroll'dan keyin, frame_id orqali.
+    try:
+        jpeg = photo_upload.prepare_jpeg(photo_upload.data_url_to_bytes(req.photo))
+    except Exception as e:
+        log.warning("Kadrni JPEG qilib bo'lmadi: %s", e)
+        jpeg = None
+
+    def keep_frame(patient_id, has_photo):
+        if jpeg is None or photo_queue is None:
+            return None
+        return frames.put(jpeg, patient_id=patient_id, has_photo=has_photo,
+                          embedding=embedding)
+
     local = cache.find_match(embedding)
     if local is not None:
         patient_id, similarity, name = local
@@ -622,6 +669,8 @@ def face_identify(req: FaceIdentifyRequest):
                 "embedding": embedding, "quality_score": quality_score}
         if name:
             resp["name"] = name
+        has_photo = photo_queue.known_has_photo(patient_id) if photo_queue else None
+        resp["frame_id"] = keep_frame(patient_id, has_photo)
         return resp
 
     try:
@@ -647,7 +696,71 @@ def face_identify(req: FaceIdentifyRequest):
         if full_name:
             identify_result["name"] = full_name
         cache.upsert(identify_result["patient_id"], embedding, name=full_name or None)
+        has_photo = identify_result.get("has_photo")
+        if photo_queue is not None:
+            photo_queue.remember(identify_result["patient_id"], has_photo)
+        identify_result["frame_id"] = keep_frame(identify_result["patient_id"], has_photo)
+    elif identify_result.get("status") == "not_found":
+        # Yangi bemor: enroll'dan keyin shu kadr yuboriladi.
+        identify_result["frame_id"] = keep_frame(None, None)
+    # ambiguous: rasm YUBORILMAYDI (hujjat, 3-bo'lim)
     return identify_result
+
+
+class FacePhotoRequest(BaseModel):
+    frame_id: Optional[str] = None
+    patient_id: int
+
+
+def _queue_photo(patient_id, frame, has_photo):
+    """
+    Asosiy qoida: rasm faqat has_photo aniq false bo'lsa yuboriladi.
+    has_photo kelmasa (backend PR #5 yo'q) — yuborilmaydi.
+    """
+    if has_photo is False:
+        photo_queue.enqueue(patient_id, frame["jpeg"])
+        return "queued"
+    return "has_photo" if has_photo else "skipped"
+
+
+def _check_then_queue(patient_id, frame):
+    """
+    Keshdan tanilgan bemor: rasmi bor-yo'qligi noma'lum. Bir marta
+    serverdan so'raymiz (identify javobida has_photo bor), javobni
+    eslab qolamiz — keyingi tashriflarda qayta so'ralmaydi.
+    """
+    try:
+        result = api_client.identify(frame["embedding"])
+    except Exception as e:
+        log.warning("has_photo ni bilib bo'lmadi (patient_id=%s): %s", patient_id, e)
+        return
+    if result.get("status") != "found" or result.get("patient_id") != patient_id:
+        log.info("has_photo tekshiruvi: server boshqa natija berdi (%s) — rasm yuborilmaydi",
+                 result.get("status"))
+        return
+    has_photo = result.get("has_photo")
+    photo_queue.remember(patient_id, has_photo)
+    log.info("Rasm: patient_id=%s — %s", patient_id, _queue_photo(patient_id, frame, has_photo))
+
+
+@app.post("/face/photo")
+def face_photo(req: FacePhotoRequest):
+    """
+    Bemor "Ha, bu men" deganda chaqiriladi. Yuborish fonda — javob
+    darhol qaytadi, bemor kutmaydi.
+    """
+    if photo_queue is None:
+        return {"status": "not_configured"}
+    frame = frames.pop(req.frame_id)
+    if frame is None:
+        return {"status": "no_frame"}
+    if frame["patient_id"] != req.patient_id:
+        return JSONResponse(status_code=400, content={"detail": "Kadr boshqa bemorga tegishli"})
+    if frame["has_photo"] is None:
+        threading.Thread(target=_check_then_queue, args=(req.patient_id, frame),
+                         daemon=True, name="bodytester-photo-check").start()
+        return {"status": "checking"}
+    return {"status": _queue_photo(req.patient_id, frame, frame["has_photo"])}
 
 
 @app.post("/face/enroll")
@@ -668,12 +781,21 @@ def face_enroll(req: FaceEnrollRequest):
     except (bt.ApiError, requests.RequestException) as e:
         return {"status": "error", "detail": str(e)}
 
+    server_status = result.get("status")
+    if server_status == "ambiguous":
+        # 409: bemor yaratilmadi — operator nomzodlardan tanlashi kerak.
+        log.warning("Ro'yxatdan o'tkazish noaniq (409): %s", result.get("candidates"))
+        return {"status": "ambiguous", "detail": result.get("detail"),
+                "candidates": result.get("candidates", [])}
+
     if result.get("patient_id") is not None:
         # Hujjat, "Keshni yangilash": keyingi sinxronlashni kutmasdan
         # darhol keshga qo'shiladi. Ism ham shu yerda saqlanadi — bu
         # qurilma sinxronlash orqali hech qachon ism olmaydi.
+        # 200 "updated" javobida ism bo'lmasligi mumkin — so'rovdagini olamiz.
         full_name = " ".join(
-            x for x in [result.get("first_name"), result.get("last_name")] if x
+            x for x in [result.get("first_name") or req.first_name,
+                        result.get("last_name") or req.last_name] if x
         ).strip()
         cache.upsert(result["patient_id"], req.embedding, name=full_name or None)
 
@@ -682,7 +804,17 @@ def face_enroll(req: FaceEnrollRequest):
                     result.get("patient_id"), result["possible_duplicate_of"],
                     result.get("duplicate_similarity"))
 
-    return {"status": "enrolled", **result}
+    photo_status = None
+    if photo_queue is not None and result.get("patient_id") is not None:
+        has_photo = result.get("has_photo")
+        photo_queue.remember(result["patient_id"], has_photo)
+        frame = frames.pop(req.frame_id)
+        if frame is not None:
+            photo_status = _queue_photo(result["patient_id"], frame, has_photo)
+
+    # "server_status": created (yangi bemor) yoki updated (mavjud bemor tanildi)
+    return {**result, "status": "enrolled", "server_status": server_status,
+            "photo": photo_status}
 
 
 @app.post("/session/start")
@@ -769,6 +901,174 @@ def payment_reset():
     return bills.status()
 
 
+# ============================================================
+# ADMIN — yashirin panel (logotipga 5 marta bosish -> parol)
+# ============================================================
+# Parol lokal tekshiriladi (admin_auth.py, backend/admin_pin.json).
+# Har bir amal X-Admin-Token sarlavhasini talab qiladi.
+
+admin = admin_auth.AdminAuth()
+KIOSK_PROFILE = os.path.expanduser("~/.config/bodytester-kiosk")
+# Kiosk siklini to'xtatish belgisi — /run/user/<uid> da, ya'ni Pi qayta
+# yonganda o'zi o'chadi va kiosk yana ochiladi.
+KIOSK_EXIT_FLAG = os.path.join(os.getenv("XDG_RUNTIME_DIR", "/tmp"), "bodytester-admin-exit")
+BOOT_TIME = time.time()
+
+
+class AdminLogin(BaseModel):
+    pin: str
+
+
+class AdminChangePin(BaseModel):
+    old_pin: str
+    new_pin: str
+
+
+def _admin_denied(token):
+    if admin.valid(token):
+        return None
+    return JSONResponse(status_code=401, content={"detail": "Admin sessiyasi tugagan — qayta kiring"})
+
+
+def _later(*cmd, delay=2):
+    """Buyruqni javob qaytgandan keyin bajaradi (backend o'zini ham
+    qayta yoqishi mumkin bo'lsin)."""
+    # AccuracySec: taymer standart holda 1 daqiqagacha kechikadi.
+    subprocess.Popen(["systemd-run", "--user", "--collect", "--quiet",
+                      "--on-active=%d" % delay, "--timer-property=AccuracySec=100ms", *cmd],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+@app.post("/admin/login")
+def admin_login(req: AdminLogin):
+    token, err = admin.login(req.pin)
+    if err:
+        log.warning("Admin: noto'g'ri kirish urinishi")
+        return JSONResponse(status_code=401, content={"detail": err})
+    log.info("Admin: kirildi")
+    return {"token": token, "ttl": admin_auth.TOKEN_TTL}
+
+
+@app.post("/admin/logout")
+def admin_logout(x_admin_token: Optional[str] = Header(None)):
+    admin.logout(x_admin_token)
+    return {"status": "ok"}
+
+
+@app.get("/admin/status")
+def admin_status(x_admin_token: Optional[str] = Header(None)):
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    try:
+        throttled = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True,
+                                   text=True, timeout=3).stdout.strip().split("=")[-1]
+    except Exception:
+        throttled = None
+    try:
+        ip = subprocess.run(["hostname", "-I"], capture_output=True, text=True,
+                            timeout=3).stdout.split()
+    except Exception:
+        ip = []
+    server_ok, server_detail = None, api_config_error
+    if api_client is not None:
+        try:
+            api_client._get_token()
+            server_ok, server_detail = True, api_client.base_url
+        except Exception as e:
+            server_ok, server_detail = False, str(e)
+    weight = read_weight_kg() if hx is not None else None
+    return {
+        "serial": api_client.serial_number if api_client else None,
+        "server_ok": server_ok,
+        "server_detail": server_detail,
+        "measurements_pending": measurement_queue.pending() if measurement_queue else 0,
+        "photos_pending": photo_queue.pending() if photo_queue else 0,
+        "faces_cached": cache.count(),
+        "weight_kg": round(weight, 2) if weight is not None else None,
+        "throttled": throttled,
+        "ip": ip,
+        "uptime_min": int((time.time() - BOOT_TIME) / 60),
+    }
+
+
+@app.post("/admin/tare")
+def admin_tare(x_admin_token: Optional[str] = Header(None)):
+    """Tarozini nolga keltirish — tarozi BO'SH bo'lishi kerak."""
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    if hx is None:
+        return JSONResponse(status_code=503, content={"detail": "Tarozi ulanmagan"})
+    try:
+        hx.tare()
+    except RuntimeError as e:
+        return JSONResponse(status_code=503, content={"detail": str(e)})
+    with open(ZERO_FILE, "w") as f:
+        f.write(str(hx.offset))
+    log.info("Admin: tarozi nolga keltirildi (offset=%s)", hx.offset)
+    return {"status": "ok", "offset": hx.offset}
+
+
+@app.post("/admin/change-pin")
+def admin_change_pin(req: AdminChangePin, x_admin_token: Optional[str] = Header(None)):
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    err = admin.change(req.old_pin, req.new_pin)
+    if err:
+        return JSONResponse(status_code=400, content={"detail": err})
+    log.info("Admin: parol o'zgartirildi")
+    return {"status": "ok"}
+
+
+@app.post("/admin/exit-kiosk")
+def admin_exit_kiosk(x_admin_token: Optional[str] = Header(None)):
+    """Kiosk brauzerini yopadi va ish stoliga chiqadi (terminal ochiladi).
+    Qaytish: ish stolidagi "Bodytester" yorlig'i yoki Pi'ni qayta yoqish."""
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    open(KIOSK_EXIT_FLAG, "w").close()
+    admin.logout(x_admin_token)
+    _later("lxterminal", delay=2)
+    _later("pkill", "-f", "--", "--user-data-dir=" + KIOSK_PROFILE, delay=1)
+    log.info("Admin: kiosk'dan chiqildi")
+    return {"status": "ok"}
+
+
+@app.post("/admin/restart-app")
+def admin_restart_app(x_admin_token: Optional[str] = Header(None)):
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    admin.logout(x_admin_token)
+    _later("systemctl", "--user", "restart",
+           "bodytester-backend.service", "bodytester-frontend.service")
+    log.info("Admin: dastur qayta ishga tushirilmoqda")
+    return {"status": "ok"}
+
+
+@app.post("/admin/reboot")
+def admin_reboot(x_admin_token: Optional[str] = Header(None)):
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    log.info("Admin: Pi qayta yoqilmoqda")
+    _later("systemctl", "reboot")
+    return {"status": "ok"}
+
+
+@app.post("/admin/shutdown")
+def admin_shutdown(x_admin_token: Optional[str] = Header(None)):
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    log.info("Admin: Pi o'chirilmoqda")
+    _later("systemctl", "poweroff")
+    return {"status": "ok"}
+
+
 @app.post("/print-logo")
 def print_logo():
     """Keyingi chek uchun logoni oldindan bosadi (qog'oz almashtirilgandan keyin)."""
@@ -785,7 +1085,8 @@ def queue_status():
     """Yuborilmay turgan o'lchovlar soni — internet yo'qligini tekshirish uchun."""
     if measurement_queue is None:
         return {"enabled": False, "detail": api_config_error}
-    return {"enabled": True, "pending": measurement_queue.pending()}
+    return {"enabled": True, "pending": measurement_queue.pending(),
+            "photos_pending": photo_queue.pending() if photo_queue else 0}
 
 
 FACE_CACHE_VIEW_HTML = """<!doctype html>

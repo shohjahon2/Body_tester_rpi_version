@@ -1,0 +1,63 @@
+import React, { useState } from 'react';
+import '../styles/components/_on-screen-keyboard.scss';
+
+// Sahifa ichidagi ekran klaviaturasi. Kiosk (fullscreen) rejimida tizim
+// klaviaturasi (squeekboard) chiqmaydi, shuning uchun parol shu orqali
+// yoziladi. Tugmalar onPointerDown'da ishlaydi va fokusni o'g'irlamaydi.
+const ROWS = [
+  ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'],
+  ['q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p'],
+  ['a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', '-'],
+  ['z', 'x', 'c', 'v', 'b', 'n', 'm', '.', "'", '@'],  // ' — o'zbekcha ismlar (G'ulom, O'tkir)
+];
+
+// autoCapitalize: so'z boshida (bo'sh yoki bo'sh joydan keyin) katta harf.
+// ⇧ bir martalik: bitta harfdan keyin o'chadi.
+const OnScreenKeyboard = ({ value, onChange, onEnter, enterLabel = 'OK', onClose, autoCapitalize = false }) => {
+  const [shiftOn, setShiftOn] = useState(false);
+  const wordStart = autoCapitalize && (value === '' || value.endsWith(' '));
+  const shift = shiftOn !== wordStart;
+
+  const press = (e, fn) => {
+    e.preventDefault(); // input fokusda qolsin
+    fn();
+  };
+
+  const type = (ch) => {
+    onChange(value + (shift ? ch.toUpperCase() : ch));
+    setShiftOn(false);
+  };
+
+  return (
+    <div className="osk" onPointerDown={(e) => e.preventDefault()}>
+      {ROWS.map((row, i) => (
+        <div className="osk__row" key={i}>
+          {row.map((ch) => (
+            <button type="button" key={ch} className="osk__key"
+              onPointerDown={(e) => press(e, () => type(ch))}>
+              {shift ? ch.toUpperCase() : ch}
+            </button>
+          ))}
+        </div>
+      ))}
+      <div className="osk__row">
+        <button type="button" className={`osk__key osk__key--wide ${shift ? 'osk__key--on' : ''}`}
+          onPointerDown={(e) => press(e, () => setShiftOn((s) => !s))}>⇧ Aa</button>
+        {onClose && (
+          <button type="button" className="osk__key osk__key--wide"
+            onPointerDown={(e) => press(e, onClose)}>Yopish</button>
+        )}
+        <button type="button" className="osk__key osk__key--space"
+          onPointerDown={(e) => press(e, () => onChange(value + ' '))}>bo'sh joy</button>
+        <button type="button" className="osk__key osk__key--wide"
+          onPointerDown={(e) => press(e, () => onChange(value.slice(0, -1)))}>⌫</button>
+        {onEnter && (
+          <button type="button" className="osk__key osk__key--wide osk__key--enter"
+            onPointerDown={(e) => press(e, onEnter)}>{enterLabel}</button>
+        )}
+      </div>
+    </div>
+  );
+};
+
+export default OnScreenKeyboard;

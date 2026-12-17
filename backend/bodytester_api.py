@@ -373,10 +373,16 @@ class BodytesterClient:
         payload["model_version"] = MODEL_VERSION
         if quality_score is not None:
             payload["quality_score"] = float(quality_score)
+        payload["force"] = False  # hujjat, 7-b.: qurilma faqat false yuboradi
         r = self._post("/clinic/patients/", payload)
-        if r.status_code != 201:
-            _raise_for_error(r)
-        return r.json()
+        # 201 "created" — yangi bemor; 200 "updated" — yuz TANILDI, mavjud
+        # bemor (yangi emas!); 409 "ambiguous" — yaratilmadi, nomzodlar bor.
+        if r.status_code in (200, 201, 409):
+            data = r.json()
+            data.setdefault("status", {200: "updated", 201: "created",
+                                       409: "ambiguous"}[r.status_code])
+            return data
+        _raise_for_error(r)
 
     # --- o'lchov ---
 
@@ -407,6 +413,34 @@ class BodytesterClient:
         if r.status_code == 429:
             return QUEUED, error_text(r), _parse_retry_after(r)
         return QUEUED, error_text(r), None
+
+    # --- bemor rasmi ("bemor rasmini yuborish" hujjati) ---
+
+    def upload_photo(self, patient_id, jpeg, timeout=20):
+        """
+        POST /clinic/patients/<id>/photo/ — multipart, maydon "photo".
+        Qaytaradi: (HTTP status yoki None (tarmoq), izoh, retry_after).
+        401 da yangi token bilan BIR MARTA takrorlaydi; 403 da emas
+        (hujjat: xodim tokeni — qayta urinish foydasiz).
+        """
+        path = "/clinic/patients/%d/photo/" % int(patient_id)
+        r = None
+        try:
+            for attempt in (1, 2):
+                token = self._get_token(force=(attempt == 2))
+                r = self.session.post(
+                    self.base_url + path, timeout=timeout,
+                    headers={"Authorization": "Bearer " + token},
+                    files={"photo": ("face.jpg", jpeg, "image/jpeg")},
+                )
+                if r.status_code != 401:
+                    break
+        except (requests.RequestException, ApiError) as e:
+            return None, str(e), None
+        if r.status_code == 200:
+            return 200, "saved", None
+        retry_after = _parse_retry_after(r) if r.status_code == 429 else None
+        return r.status_code, error_text(r), retry_after
 
     # --- yuz keshi (hujjat, 5-bo'lim) ---
 

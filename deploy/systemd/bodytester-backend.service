@@ -1,0 +1,14 @@
+[Unit]
+Description=Bodytester backend (FastAPI, sensors)
+
+[Service]
+WorkingDirectory=%h/repos/Body_tester_rpi_version/backend
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/repos/Body_tester_rpi_version/venv/bin/python server.py
+Restart=always
+RestartSec=5
+StandardOutput=append:%h/bodytester-backend.log
+StandardError=append:%h/bodytester-backend.log
+
+[Install]
+WantedBy=default.target

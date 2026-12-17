@@ -4,6 +4,7 @@ import * as faceapi from 'face-api.js';
 import { FaUser, FaTimes } from 'react-icons/fa';
 import Button from '../components/Button';
 import '../styles/pages/_registration.scss';
+import OnScreenKeyboard from '../components/OnScreenKeyboard';
 
 // Lokal (brauzerda, tarmoqqa so'rovsiz) yuz bor-yo'qligini tekshirish
 // tezligi. Yengil model — Pi'da ham har 300ms da bemalol ishlaydi.
@@ -17,19 +18,46 @@ const DETECT_OPTIONS = new faceapi.TinyFaceDetectorOptions({ inputSize: 224, sco
 // Juda kichik (uzoqda) yoki chekkada (chala) tursa backendga umuman
 // yubormaymiz — vaqtincha kutamiz, odamga ekranda yo'l-yo'riq beramiz.
 const MIN_FACE_WIDTH_RATIO = 0.15;   // kadr kengligining kamida 15% i
-const CENTER_X_RANGE = [0.2, 0.8];   // markaz gorizontal chegarasi
-const CENTER_Y_RANGE = [0.1, 0.9];   // markaz vertikal chegarasi
+const CENTER_X_RANGE = [0.3, 0.7];   // markaz gorizontal chegarasi
+const CENTER_Y_RANGE = [0.3, 0.7];   // markaz vertikal chegarasi
 // To'g'ri joylashgan kadr ketma-ket shuncha marta tasdiqlangandan
 // keyingina yuboriladi — o'tayotgan/tebranayotgan yuzni ushlab
 // qolmaslik uchun (tarozi/bo'y sensoridagi barqarorlik tekshiruviga
 // o'xshash g'oya).
 const STABLE_FRAMES_REQUIRED = 2;
+// Yuz markazga kelgach 3..2..1 sanab, keyin kadr olinadi. Sanash
+// paytida yuz markazdan chiqsa — sanash bekor qilinadi. Detektor ba'zan
+// bitta kadrda yuzni "yo'qotadi", shuning uchun shuncha ketma-ket
+// yo'qotishgacha sanash davom etadi.
+const COUNTDOWN_SECONDS = 3;
+const COUNTDOWN_MAX_MISSES = 2;
 
 // Taniqli bemor topilganda darhol o'tib ketmasdan, shuncha soniya
 // ekranda "bu sizmisiz?" deb ko'rsatiladi — xato moslik bo'lsa, odam
 // "Yo'q, men emasman" deb bekor qila oladi. Hech narsa bosmasa,
 // muddat tugagach o'zi davom etadi (tez yo'l saqlanadi).
 const CONFIRM_TIMEOUT_MS = 6000;
+
+// Kamera kioskda yon (90°) o'rnatilgan — kadr soat yo'nalishida shuncha
+// gradusga buriladi (0 | 90 | 180 | 270). 270 = 90° soatga teskari.
+// TinyFaceDetector yon yotgan yuzni topmaydi, shuning uchun aniqlash ham,
+// backendga yuboriladigan kadr ham BURILGAN rasmdan olinadi.
+const CAMERA_ROTATION = Number(process.env.REACT_APP_CAMERA_ROTATION ?? 270);
+
+function drawRotated(video, canvas) {
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  const sideways = CAMERA_ROTATION === 90 || CAMERA_ROTATION === 270;
+  canvas.width = sideways ? h : w;
+  canvas.height = sideways ? w : h;
+  const ctx = canvas.getContext('2d');
+  ctx.save();
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate((CAMERA_ROTATION * Math.PI) / 180);
+  ctx.drawImage(video, -w / 2, -h / 2, w, h);
+  ctx.restore();
+  return canvas;
+}
 
 function frameQuality(box, videoWidth, videoHeight) {
   const widthRatio = box.width / videoWidth;
@@ -50,10 +78,14 @@ const Registration = () => {
   const navigate = useNavigate();
   const videoRef = useRef(null);
   const canvasRef = useRef(null);
+  const detectCanvasRef = useRef(null);
   const busyRef = useRef(false);
   const detectingRef = useRef(false);
   const lastCallRef = useRef(0);
   const goodStreakRef = useRef(0);
+  const countdownStartRef = useRef(null);
+  const missRef = useRef(0);
+  const [countdown, setCountdown] = useState(null);
   const [stream, setStream] = useState(null);
   const [photo, setPhoto] = useState(null);
   const [name, setName] = useState('');
@@ -122,19 +154,24 @@ const Registration = () => {
 
       detectingRef.current = true;
       try {
-        const detection = await faceapi.detectSingleFace(video, DETECT_OPTIONS);
-        if (!detection) {
-          goodStreakRef.current = 0;
-          setStatus('');
-          return;
-        }
-
-        const quality = frameQuality(detection.box, video.videoWidth, video.videoHeight);
+        if (!detectCanvasRef.current) detectCanvasRef.current = document.createElement('canvas');
+        const frame = drawRotated(video, detectCanvasRef.current);
+        const detection = await faceapi.detectSingleFace(frame, DETECT_OPTIONS);
+        const quality = detection
+          ? frameQuality(detection.box, frame.width, frame.height)
+          : { ok: false, hint: '' };
         if (!quality.ok) {
+          missRef.current += 1;
+          if (countdownStartRef.current !== null && missRef.current <= COUNTDOWN_MAX_MISSES) {
+            return;  // bitta-ikkita yo'qotish — sanash davom etadi
+          }
           goodStreakRef.current = 0;
+          countdownStartRef.current = null;
+          setCountdown(null);
           setStatus(quality.hint);
           return;
         }
+        missRef.current = 0;
 
         goodStreakRef.current += 1;
         if (goodStreakRef.current < STABLE_FRAMES_REQUIRED) {
@@ -143,8 +180,19 @@ const Registration = () => {
         }
 
         const now = Date.now();
+        if (countdownStartRef.current === null) countdownStartRef.current = now;
+        const left = COUNTDOWN_SECONDS - Math.floor((now - countdownStartRef.current) / 1000);
+        if (left >= 1) {
+          setCountdown(left);
+          setStatus('Qimirlamang...');
+          return;
+        }
+
+        countdownStartRef.current = null;
+        setCountdown(null);
         if (now - lastCallRef.current >= BACKEND_CALL_MIN_GAP_MS) {
           lastCallRef.current = now;
+          setStatus('Tekshirilmoqda...');
           scanFrame();
         }
       } catch (err) {
@@ -206,10 +254,7 @@ const Registration = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
     if (!video.videoWidth) return null;
-    const context = canvas.getContext('2d');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    context.drawImage(video, 0, 0, canvas.width, canvas.height);
+    drawRotated(video, canvas);
     return canvas.toDataURL('image/jpeg', 0.85);
   };
 
@@ -221,6 +266,15 @@ const Registration = () => {
     }));
     localStorage.setItem('patientId', String(result.patient_id));
     localStorage.removeItem('pendingEmbedding');
+    if (result.frame_id) {
+      // Bemor tasdiqladi — rasmi yo'q bo'lsa backend shu kadrni fonda
+      // serverga yuboradi. Javob kutilmaydi: o'lchovlar to'xtamasin.
+      fetch('http://localhost:8000/face/photo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ frame_id: result.frame_id, patient_id: result.patient_id }),
+      }).catch(err => console.warn('Rasmni navbatga qo\'yib bo\'lmadi:', err));
+    }
     stopCamera();
     navigate('/home');
   };
@@ -253,6 +307,7 @@ const Registration = () => {
           localStorage.setItem('pendingEmbedding', JSON.stringify({
             embedding: result.embedding,
             quality_score: result.quality_score,
+            frame_id: result.frame_id,
           }));
           localStorage.removeItem('patientId');
         } else if (result.status === 'no_face') {
@@ -292,16 +347,21 @@ const Registration = () => {
     localStorage.setItem('pendingEmbedding', JSON.stringify({
       embedding: confirmResult.embedding,
       quality_score: confirmResult.quality_score,
+      frame_id: confirmResult.frame_id,
     }));
     localStorage.removeItem('patientId');
     setConfirmResult(null);
     goodStreakRef.current = 0;
+    countdownStartRef.current = null;
+    setCountdown(null);
   };
 
   const retakePhoto = () => {
     setPhoto(null);
     setStatus('');
     goodStreakRef.current = 0;
+    countdownStartRef.current = null;
+    setCountdown(null);
     startCamera();
   };
 
@@ -350,7 +410,7 @@ const Registration = () => {
   };
 
   return (
-    <div className="registration">
+    <div className={`registration ${photo && !isGuest ? 'registration--naming' : ''}`}>
       <div className="registration__container">
         <div className="registration__content">
           <h2 className="registration__title">Ro'yxatdan o'tish</h2>
@@ -381,34 +441,22 @@ const Registration = () => {
                     </button>
                   </div>
                 </div>
-              ) : (
+              ) : !photo && (
                 <div className="registration__camera-section">
-                  {!photo ? (
+                  {(
                     <div className="registration__video-wrapper">
                       <video
                         ref={videoRef}
                         autoPlay
                         playsInline
-                        className="registration__video"
+                        className={`registration__video registration__video--rot${CAMERA_ROTATION}`}
                       />
                       <div className="registration__camera-overlay">
                         <div className="registration__camera-frame"></div>
+                        {countdown !== null && (
+                          <div key={countdown} className="registration__countdown">{countdown}</div>
+                        )}
                       </div>
-                    </div>
-                  ) : (
-                    <div className="registration__photo-wrapper">
-                      <img
-                        src={photo}
-                        alt="Captured"
-                        className="registration__photo"
-                      />
-                      <button
-                        className="registration__retake-button"
-                        onClick={retakePhoto}
-                        aria-label="Retake photo"
-                      >
-                        <FaTimes />
-                      </button>
                     </div>
                   )}
                 </div>
@@ -423,18 +471,42 @@ const Registration = () => {
               )}
 
               {photo && (
+                // Ism kiritish: kichik rasm + ism maydoni + ekran klaviaturasi
+                // (kiosk fullscreen'da tizim klaviaturasi chiqmaydi; ekran 1024x600).
                 <div className="registration__name-section">
-                  <div className="registration__name-input-wrapper">
-                    <FaUser className="registration__name-icon" />
-                    <input
-                      type="text"
-                      className="registration__name-input"
-                      placeholder="Ismingizni kiriting"
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                      maxLength={50}
-                    />
+                  <div className="registration__name-row">
+                    <div className="registration__photo-wrapper registration__photo-wrapper--thumb">
+                      <img src={photo} alt="Captured" className="registration__photo" />
+                      <button
+                        className="registration__retake-button"
+                        onClick={retakePhoto}
+                        aria-label="Retake photo"
+                      >
+                        <FaTimes />
+                      </button>
+                    </div>
+                    <div className="registration__name-input-wrapper">
+                      <FaUser className="registration__name-icon" />
+                      <input
+                        type="text"
+                        inputMode="none"
+                        autoFocus
+                        autoComplete="off"
+                        className="registration__name-input"
+                        placeholder="Ismingizni kiriting"
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        maxLength={50}
+                      />
+                    </div>
                   </div>
+                  <OnScreenKeyboard
+                    value={name}
+                    onChange={(v) => { setName(v.slice(0, 50)); setError(''); }}
+                    onEnter={handleContinue}
+                    enterLabel="Davom etish"
+                    autoCapitalize
+                  />
                 </div>
               )}
             </>

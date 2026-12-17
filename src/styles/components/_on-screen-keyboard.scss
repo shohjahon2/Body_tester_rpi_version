@@ -1,0 +1,36 @@
+// Ekran klaviaturasi (src/components/OnScreenKeyboard.jsx). Ekran 1024x600.
+.osk {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 12px;
+  background: rgba(11, 18, 32, 0.95);
+  border: 1px solid #22304a;
+  user-select: none;
+  touch-action: manipulation;
+
+  &__row {
+    display: flex;
+    gap: 6px;
+  }
+
+  &__key {
+    flex: 1 1 0;
+    height: 44px;
+    border: none;
+    border-radius: 8px;
+    background: #1d2a44;
+    color: #e6edf3;
+    font-family: 'Poppins', sans-serif;
+    font-size: 20px;
+    cursor: pointer;
+
+    &:active { background: #54ffff; color: #0b1220; }
+    &--wide { flex: 1.6 1 0; font-size: 16px; }
+    &--space { flex: 4 1 0; font-size: 15px; color: #8b9bb4; }
+    &--on { background: #2f6f7a; }
+    &--enter { background: #54ffff; color: #0b1220; font-weight: 600; }
+  }
+}

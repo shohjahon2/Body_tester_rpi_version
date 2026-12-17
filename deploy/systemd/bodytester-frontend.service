@@ -1,0 +1,14 @@
+[Unit]
+Description=Bodytester frontend (production build, port 3000)
+After=bodytester-backend.service
+
+[Service]
+WorkingDirectory=%h/repos/Body_tester_rpi_version
+ExecStart=/usr/bin/python3 deploy/serve_build.py build
+Restart=always
+RestartSec=3
+StandardOutput=append:%h/bodytester-frontend.log
+StandardError=append:%h/bodytester-frontend.log
+
+[Install]
+WantedBy=default.target

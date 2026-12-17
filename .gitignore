@@ -36,3 +36,6 @@ yarn-error.log*
 # contains a hardcoded API secret; superseded by server.py + bodytester_api.py
 /backend/server_legacy.py
 /backend/.receipt_logo_ready
+/backend/hx711_zero.txt
+/backend/photo_queue
+/backend/admin_pin.json

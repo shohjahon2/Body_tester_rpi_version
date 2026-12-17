@@ -89,6 +89,7 @@ const GenderSelection = () => {
           body: JSON.stringify({
             embedding: pending.embedding,
             quality_score: pending.quality_score,
+            frame_id: pending.frame_id,
             first_name: userData.name,
             gender: gender === 'male' ? 'M' : 'F',
             birth_date: birthDate,

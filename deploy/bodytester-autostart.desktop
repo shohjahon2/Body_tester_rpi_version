@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Bodytester kiosk
+Comment=Pi yonganda Bodytester kiosk'ni ochadi
+Exec=/home/cm5/repos/Body_tester_rpi_version/deploy/start-bodytester.sh
+X-GNOME-Autostart-enabled=true
+NoDisplay=true
