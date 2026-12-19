@@ -26,7 +26,12 @@ const Admin = () => {
   const [pending, setPending] = useState(null); // tasdiq kutayotgan amal
   const [busy, setBusy] = useState(false);
   const [pinForm, setPinForm] = useState({ old_pin: '', new_pin: '', repeat: '' });
-  const [kbField, setKbField] = useState(null); // parol o'zgartirishda klaviatura qaysi maydonga yozadi
+  const [kbField, setKbField] = useState(null); // klaviatura qaysi maydonga yozadi
+  const [device, setDevice] = useState(null);     // joriy seriya / secret (qisqartirilgan)
+  const [devForm, setDevForm] = useState({ serial: '', secret: '' });
+  const [showSecret, setShowSecret] = useState(false);
+  const [devConfirm, setDevConfirm] = useState(false); // "Rostdan ham?" oynasi
+  const [sheet, setSheet] = useState(null); // null | 'device' | 'pin' — klaviaturali to'liq ekran oynasi
   const idleRef = useRef(null);
 
   const leave = useCallback(() => {
@@ -70,6 +75,11 @@ const Admin = () => {
   const loadStatus = useCallback(() => {
     call('/admin/status', { method: 'GET' }).then(setStatus).catch((e) => setError(e.message));
   }, [call]);
+
+  useEffect(() => {
+    if (!token) return;
+    call('/admin/device-config', { method: 'GET' }).then(setDevice).catch(() => {});
+  }, [token, call]);
 
   useEffect(() => {
     if (!token) return undefined;
@@ -122,7 +132,6 @@ const Admin = () => {
 
   const changePin = async (e) => {
     e?.preventDefault();
-    setKbField(null);
     setError('');
     setMessage('');
     if (pinForm.new_pin !== pinForm.repeat) {
@@ -132,6 +141,7 @@ const Admin = () => {
     try {
       await call('/admin/change-pin', { body: { old_pin: pinForm.old_pin, new_pin: pinForm.new_pin } });
       setPinForm({ old_pin: '', new_pin: '', repeat: '' });
+      closeSheet();
       setToken(null);
       setStatus(null);
       setMessage('Parol o\'zgartirildi. Yangi parol bilan qayta kiring.');
@@ -139,6 +149,63 @@ const Admin = () => {
       setError(err.message);
     }
   };
+
+  const openSheet = (name) => {
+    setError('');
+    setMessage('');
+    setSheet(name);
+    setKbField(name === 'device' ? 'serial' : 'old_pin');
+  };
+  const closeSheet = () => {
+    setSheet(null);
+    setKbField(null);
+  };
+
+  // Qurilma seriyasi/secret — avval "Rostdan ham?" so'raladi
+  const askDeviceChange = (e) => {
+    e?.preventDefault();
+    setError('');
+    setMessage('');
+    if (!devForm.serial.trim()) {
+      setError('Seriyani kiriting');
+      return;
+    }
+    setDevConfirm(true);
+  };
+
+  const saveDevice = async () => {
+    setDevConfirm(false);
+    setBusy(true);
+    setError('');
+    setMessage('Server bilan tekshirilmoqda...');
+    try {
+      await call('/admin/device-config', {
+        body: { serial: devForm.serial.trim(), secret: devForm.secret.trim() || null },
+      });
+      setDevForm({ serial: '', secret: '' });
+      closeSheet();
+      setMessage('Saqlandi. Dastur yangi kalitlar bilan qayta ishga tushmoqda...');
+      setTimeout(() => window.location.assign('/'), 15000);
+    } catch (err) {
+      setMessage('');
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const kbValue = kbField in devForm ? devForm[kbField] : pinForm[kbField];
+  const kbSet = (v) => (kbField in devForm
+    ? setDevForm((f) => ({ ...f, [kbField]: v }))
+    : setPinForm((f) => ({ ...f, [kbField]: v })));
+  const kbEnter = () => {
+    if (kbField === 'serial') return setKbField('secret');
+    if (kbField === 'secret') return askDeviceChange();
+    const order = ['old_pin', 'new_pin', 'repeat'];
+    const next = order[order.indexOf(kbField) + 1];
+    if (next) setKbField(next); else changePin();
+  };
+  const kbEnterLabel = { serial: 'Keyingi', secret: 'Almashtirish', repeat: 'Saqlash' }[kbField] || 'Keyingi';
 
   if (!token) {
     return (
@@ -206,38 +273,102 @@ const Admin = () => {
               {a.hint && pending !== a.key && <small>{a.hint}</small>}
             </button>
           ))}
+          <button type="button" className="admin__button admin__button--ghost" disabled={busy}
+            onClick={() => openSheet('device')}>
+            Qurilma kalitlari
+            <small>Seriya va secret — hozir {device?.serial || '—'}</small>
+          </button>
+          <button type="button" className="admin__button admin__button--ghost" disabled={busy}
+            onClick={() => openSheet('pin')}>
+            Parolni o'zgartirish
+          </button>
         </div>
 
-        <form className="admin__pin-form" onSubmit={changePin}>
-          <p className="admin__subtitle">Parolni o'zgartirish</p>
-          <input className={`admin__input ${kbField === 'old_pin' ? 'admin__input--active' : ''}`} type="password" inputMode="none"
-            autoComplete="new-password" placeholder="Eski parol" onFocus={() => setKbField('old_pin')}
-            value={pinForm.old_pin} onChange={(e) => setPinForm({ ...pinForm, old_pin: e.target.value })} />
-          <input className={`admin__input ${kbField === 'new_pin' ? 'admin__input--active' : ''}`} type="password" inputMode="none"
-            autoComplete="new-password" placeholder="Yangi parol (kamida 4 belgi)" onFocus={() => setKbField('new_pin')}
-            value={pinForm.new_pin} onChange={(e) => setPinForm({ ...pinForm, new_pin: e.target.value })} />
-          <input className={`admin__input ${kbField === 'repeat' ? 'admin__input--active' : ''}`} type="password" inputMode="none"
-            autoComplete="new-password" placeholder="Yangi parol (yana)" onFocus={() => setKbField('repeat')}
-            value={pinForm.repeat} onChange={(e) => setPinForm({ ...pinForm, repeat: e.target.value })} />
-          <button type="submit" className="admin__button"
-            disabled={!pinForm.old_pin || !pinForm.new_pin || !pinForm.repeat}>Saqlash</button>
-        </form>
-        {kbField && (
-          <div ref={(el) => el?.scrollIntoView({ block: 'end' })}>
-            <OnScreenKeyboard
-              value={pinForm[kbField]}
-              onChange={(v) => setPinForm((f) => ({ ...f, [kbField]: v }))}
-              onEnter={() => {
-                const order = ['old_pin', 'new_pin', 'repeat'];
-                const next = order[order.indexOf(kbField) + 1];
-                if (next) setKbField(next); else changePin();
-              }}
-              enterLabel={kbField === 'repeat' ? 'Saqlash' : 'Keyingi'}
-              onClose={() => setKbField(null)}
-            />
-          </div>
-        )}
       </div>
+
+      {sheet && (
+        <div className="admin__sheet">
+          <div className="admin__sheet-box">
+            <div className="admin__row admin__row--between">
+              <h3 className="admin__sheet-title">
+                {sheet === 'device' ? 'Qurilma kalitlari' : "Parolni o'zgartirish"}
+              </h3>
+              <button type="button" className="admin__button admin__button--ghost" onClick={closeSheet}>Bekor qilish</button>
+            </div>
+
+            {sheet === 'device' ? (
+              <form className="admin__device-form" onSubmit={askDeviceChange}>
+                <p className="admin__subtitle">
+                  Hozir: seriya <b>{device?.serial || '—'}</b>, secret <b>{device?.secret_hint || '—'}</b>
+                </p>
+                <input className={`admin__input ${kbField === 'serial' ? 'admin__input--active' : ''}`} type="text" inputMode="none"
+                  autoComplete="off" spellCheck={false} placeholder="Yangi seriya" onFocus={() => setKbField('serial')}
+                  value={devForm.serial} onChange={(e) => setDevForm({ ...devForm, serial: e.target.value })} />
+                <div className="admin__secret">
+                  <input className={`admin__input ${kbField === 'secret' ? 'admin__input--active' : ''}`}
+                    type={showSecret ? 'text' : 'password'} inputMode="none" autoComplete="new-password" spellCheck={false}
+                    placeholder="Yangi secret (bo'sh — o'zgarmaydi)" onFocus={() => setKbField('secret')}
+                    value={devForm.secret} onChange={(e) => setDevForm({ ...devForm, secret: e.target.value })} />
+                  <button type="button" className="admin__eye" onPointerDown={(e) => e.preventDefault()}
+                    onClick={() => setShowSecret((v) => !v)}>{showSecret ? 'Yashir' : 'Ko\'rsat'}</button>
+                </div>
+                <button type="submit" className="admin__button" disabled={busy || !devForm.serial.trim()}>Almashtirish</button>
+              </form>
+            ) : (
+              <form className="admin__pin-form" onSubmit={changePin}>
+                <input className={`admin__input ${kbField === 'old_pin' ? 'admin__input--active' : ''}`} type="password" inputMode="none"
+                  autoComplete="new-password" placeholder="Eski parol" onFocus={() => setKbField('old_pin')}
+                  value={pinForm.old_pin} onChange={(e) => setPinForm({ ...pinForm, old_pin: e.target.value })} />
+                <input className={`admin__input ${kbField === 'new_pin' ? 'admin__input--active' : ''}`} type="password" inputMode="none"
+                  autoComplete="new-password" placeholder="Yangi parol (kamida 4)" onFocus={() => setKbField('new_pin')}
+                  value={pinForm.new_pin} onChange={(e) => setPinForm({ ...pinForm, new_pin: e.target.value })} />
+                <input className={`admin__input ${kbField === 'repeat' ? 'admin__input--active' : ''}`} type="password" inputMode="none"
+                  autoComplete="new-password" placeholder="Yangi parol (yana)" onFocus={() => setKbField('repeat')}
+                  value={pinForm.repeat} onChange={(e) => setPinForm({ ...pinForm, repeat: e.target.value })} />
+                <button type="submit" className="admin__button"
+                  disabled={!pinForm.old_pin || !pinForm.new_pin || !pinForm.repeat}>Saqlash</button>
+              </form>
+            )}
+
+            {error && <p className="admin__error">{error}</p>}
+            {message && <p className="admin__message">{message}</p>}
+
+            {kbField && (
+              <OnScreenKeyboard
+                value={kbValue}
+                onChange={kbSet}
+                onEnter={kbEnter}
+                enterLabel={kbEnterLabel}
+                extraKeys={kbField in devForm ? ['_'] : []}
+              />
+            )}
+          </div>
+        </div>
+      )}
+
+      {devConfirm && (
+        <div className="admin__modal">
+          <div className="admin__modal-box">
+            <h3>Rostdan ham almashtirasizmi?</h3>
+            <p>Seriya: <b>{device?.serial || '—'}</b> → <b>{devForm.serial.trim()}</b></p>
+            <p>Secret: <b>{devForm.secret.trim() ? 'yangisi kiritildi' : 'o\'zgarmaydi'}</b></p>
+            <ul>
+              <li>Avval server yangi kalitlarni tekshiradi — qabul qilmasa, hech narsa o'zgarmaydi.</li>
+              {devForm.serial.trim() !== device?.serial && <li>Yuz keshi tozalanadi va yangi qurilma nomidan qayta yuklanadi.</li>}
+              {(device?.measurements_pending > 0 || device?.photos_pending > 0) && (
+                <li className="admin__warn">
+                  Yuborilmagan: {device.measurements_pending} ta o'lchov, {device.photos_pending} ta rasm — ular yangi kalit bilan yuboriladi.
+                </li>
+              )}
+              <li>Dastur qayta ishga tushadi (~15 soniya).</li>
+            </ul>
+            <div className="admin__row">
+              <button type="button" className="admin__button admin__button--ghost" onClick={() => setDevConfirm(false)}>Yo'q, bekor qilish</button>
+              <button type="button" className="admin__button admin__button--danger" onClick={saveDevice}>Ha, almashtirish</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

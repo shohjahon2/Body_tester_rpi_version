@@ -7,6 +7,8 @@ ishga tushsin va kamera/sensor sozlamalariga xalaqit bermasin.
 """
 import base64
 import logging
+import os
+import threading
 
 import cv2
 import numpy as np
@@ -15,18 +17,40 @@ log = logging.getLogger("bodytester.face")
 
 DET_SCORE_MIN = 0.5   # hujjat: past sifatli kadrni yubormang
 
+# Tezlik (2026-12-18, CM5 da o'lchangan): buffalo_l ning 5 ta modelidan
+# faqat 2 tasi kerak — detection va recognition (yosh/jins, 106/68
+# landmark modellari embeddingga ta'sir qilmaydi). Kiosk kamerasida yuz
+# katta, shuning uchun detektorga 320x320 yetarli. 640/5 model: ~1200 ms,
+# 320/2 model: ~520 ms; embedding farqi cos >= 0.945 (o'rtacha 0.986).
+DET_SIZE = int(os.getenv("BODYTESTER_FACE_DET_SIZE", "320"))
+
 _app = None
+_app_lock = threading.Lock()
 
 
 def _get_app():
     global _app
     if _app is None:
-        from insightface.app import FaceAnalysis
-        log.info("InsightFace (buffalo_l) modeli yuklanmoqda...")
-        _app = FaceAnalysis(name="buffalo_l", providers=["CPUExecutionProvider"])
-        _app.prepare(ctx_id=0, det_size=(640, 640))
-        log.info("InsightFace tayyor")
+        with _app_lock:
+            if _app is None:
+                from insightface.app import FaceAnalysis
+                log.info("InsightFace (buffalo_l, det %d) modeli yuklanmoqda...", DET_SIZE)
+                app = FaceAnalysis(name="buffalo_l", providers=["CPUExecutionProvider"],
+                                   allowed_modules=["detection", "recognition"])
+                app.prepare(ctx_id=0, det_size=(DET_SIZE, DET_SIZE))
+                _app = app
+                log.info("InsightFace tayyor")
     return _app
+
+
+def warm_up():
+    """Modelni oldindan yuklab, bir marta "bo'sh" ishlatib qo'yadi —
+    birinchi bemor model yuklanishini (bir necha soniya) kutmasin."""
+    try:
+        import numpy as _np
+        _get_app().get(_np.zeros((DET_SIZE, DET_SIZE, 3), dtype=_np.uint8))
+    except Exception:
+        log.exception("InsightFace oldindan yuklanmadi")
 
 
 def embed_photo(photo_data_url):

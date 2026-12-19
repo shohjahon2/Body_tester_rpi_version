@@ -2,11 +2,13 @@
 
 .registration {
   width: 100%;
-  padding: 12px 140px; // sahifa 1024x768 ga sig'sin (pastdagi tugma kesilmasin); kamera 650px sig'ishi uchun 190 -> 140
+  padding: 12px 140px; // kamera 650px sig'ishi uchun 190 -> 140
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: calc(100vh - #{$header-height});
+  // Ekran 1024x600: sahifa aylantirilmaydi
+  height: calc(100vh - #{$header-height});
+  position: relative; // sarlavha/tugma logotip qatoriga chiqadi (pastda)
 
   &__container {
     max-width: $container-width;
@@ -297,6 +299,8 @@
     margin: 0;
   }
 
+  &__confirm-button { white-space: nowrap; }
+
   &__confirm-buttons {
     display: flex;
     gap: 16px;
@@ -482,4 +486,87 @@
     height: 28px;
     font-size: 13px;
   }
+}
+
+// ---- Kamera rejimi (1024x600) ----
+// Kamera oynasi iloji boricha baland: sarlavha va "Mehmon sifatida" tugmasi
+// logotip qatoriga (header) chiqariladi, yo'riqnoma kamera ichida pastda.
+// Natija: kamera 650x~480 (oldin 650x375) — yuz to'liq sig'adi.
+.registration--camera {
+  align-items: stretch;
+  padding: 4px 140px 12px;
+
+  .registration__container,
+  .registration__content {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .registration__content {
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .registration__camera-section {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .registration__video-wrapper {
+    aspect-ratio: auto;
+    height: 100%;
+  }
+
+  .registration__buttons {
+    position: absolute;
+    top: calc(16px - #{$header-height});
+    right: $measure-pad-right;
+    width: auto;
+    height: 64px;
+    align-items: center;
+  }
+
+  .registration__button {
+    min-width: 0;
+    padding: 10px 24px;
+  }
+}
+
+.registration__hint--overlay {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 24px);
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+// Sarlavha barcha rejimlarda logotip qatorida (ekran 1024x600 — joy tejash)
+.registration .registration__title {
+  position: absolute;
+  top: calc(16px - #{$header-height});
+  left: 50%;
+  transform: translateX(-50%);
+  height: 64px;
+  line-height: 64px;
+  margin: 0;
+  font-size: 30px;
+  white-space: nowrap;
+}
+
+// "Bu sizmisiz?" — ixcham, tugmalar yonma-yon
+.registration .registration__confirm {
+  padding: 24px 40px;
+  gap: 10px;
+}
+.registration .registration__confirm-buttons {
+  flex-wrap: nowrap;
 }

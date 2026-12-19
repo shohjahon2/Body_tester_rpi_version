@@ -1,4 +1,5 @@
 @import '../base/variables';
+@import '../base/measure-layout';
 
 .oxygen-measurement {
   width: 100%;
@@ -149,4 +150,9 @@
     text-align: center;
     color: #252525;
   }
+}
+
+// 1024x600: matn va rasm ustma-ust tushmasin, aylantirish bo'lmasin
+.oxygen-measurement {
+  @include measure-layout;
 }

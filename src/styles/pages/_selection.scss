@@ -2,7 +2,7 @@
 
 .selection {
   width: 100%;
-  padding: 32px 190px;
+  padding: 8px 190px; // 1024x600 ga sig'sin
   display: flex;
   align-items: center;
   justify-content: center;
@@ -31,7 +31,7 @@
     font-size: 24px;
     text-align: center;
     color: #fff;
-    margin-bottom: 33px;
+    margin: 0;
   }
 
   &__grid {

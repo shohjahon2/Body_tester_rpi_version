@@ -410,7 +410,7 @@ const Registration = () => {
   };
 
   return (
-    <div className={`registration ${photo && !isGuest ? 'registration--naming' : ''}`}>
+    <div className={`registration ${photo && !isGuest ? 'registration--naming' : ''} ${!isGuest && !photo && !confirmResult ? 'registration--camera' : ''}`}>
       <div className="registration__container">
         <div className="registration__content">
           <h2 className="registration__title">Ro'yxatdan o'tish</h2>
@@ -457,18 +457,17 @@ const Registration = () => {
                           <div key={countdown} className="registration__countdown">{countdown}</div>
                         )}
                       </div>
+                      {/* Yo'riqnoma kamera ichida, pastda — ekran 1024x600, kameraga ko'proq joy */}
+                      <p className="registration__hint registration__hint--overlay">
+                        {status || (!modelsLoaded && !modelsFailed
+                          ? 'Tayyorlanmoqda...'
+                          : 'Yuzingizni kameraga ko\'rsating — avtomatik aniqlanadi')}
+                      </p>
                     </div>
                   )}
                 </div>
               )}
 
-              {!photo && !confirmResult && (
-                <p className="registration__hint">
-                  {status || (!modelsLoaded && !modelsFailed
-                    ? 'Tayyorlanmoqda...'
-                    : 'Yuzingizni kameraga ko\'rsating — avtomatik aniqlanadi')}
-                </p>
-              )}
 
               {photo && (
                 // Ism kiritish: kichik rasm + ism maydoni + ekran klaviaturasi

@@ -1,0 +1,62 @@
+@import 'variables';
+
+// O'lchov sahifalari (vazn/bo'y, harorat, kislorod, bosim) — 1024x600 ekran.
+// Chap ustun: yuqorida ko'rsatma matni, uning ostida (qolgan joyda) rasm.
+// O'ng ustun: natija oynasi. Rasm endi absolute emas — matn ustiga
+// chiqmaydi va ekrandan pastga tushib ketmaydi.
+@mixin measure-layout {
+  height: calc(100vh - #{$header-height});
+  min-height: 0;
+  overflow: hidden;
+  padding: 8px $measure-pad-right 12px $measure-pad-left;
+  align-items: stretch;
+
+  &__container {
+    height: 100%;
+    min-height: 0;
+  }
+
+  &__content {
+    height: 100%;
+    min-height: 0;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 12px 24px;
+  }
+
+  &__instructions {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  &__text {
+    font-size: 22px;
+    line-height: 1.4;
+  }
+
+  &__display {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    align-self: start;
+  }
+
+  &__illustration {
+    position: static;
+    transform: none;
+    grid-column: 1;
+    grid-row: 2;
+    min-height: 0;
+    height: 100%;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+  }
+
+  &__image {
+    width: auto;
+    height: 100%;
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+  }
+}

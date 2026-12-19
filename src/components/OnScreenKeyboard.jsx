@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import '../styles/components/_on-screen-keyboard.scss';
 
 // Sahifa ichidagi ekran klaviaturasi. Kiosk (fullscreen) rejimida tizim
@@ -12,11 +12,22 @@ const ROWS = [
 ];
 
 // autoCapitalize: so'z boshida (bo'sh yoki bo'sh joydan keyin) katta harf.
-// ⇧ bir martalik: bitta harfdan keyin o'chadi.
-const OnScreenKeyboard = ({ value, onChange, onEnter, enterLabel = 'OK', onClose, autoCapitalize = false }) => {
-  const [shiftOn, setShiftOn] = useState(false);
+// ⇧: 1-bosish — bitta katta harf, 2-bosish — doimiy (Caps Lock ⇪), 3-bosish — o'chadi.
+// extraKeys: pastki qatorga qo'shimcha belgilar (masalan secret uchun '_').
+const SHIFT_NEXT = { off: 'once', once: 'lock', lock: 'off' };
+
+const OnScreenKeyboard = ({ value, onChange, onEnter, enterLabel = 'OK', onClose, autoCapitalize = false, extraKeys = [] }) => {
+  const [shiftMode, setShiftMode] = useState('off');
+  // Tez-tez bosilganda (qayta chizilishdan oldin) belgilar yo'qolmasin —
+  // oxirgi qiymat ref'da saqlanadi, prop esa har chizilishda uni yangilaydi.
+  const valueRef = useRef(value);
+  valueRef.current = value;
+  const emit = (next) => {
+    valueRef.current = next;
+    onChange(next);
+  };
   const wordStart = autoCapitalize && (value === '' || value.endsWith(' '));
-  const shift = shiftOn !== wordStart;
+  const shift = shiftMode === 'lock' || ((shiftMode === 'once') !== wordStart);
 
   const press = (e, fn) => {
     e.preventDefault(); // input fokusda qolsin
@@ -24,8 +35,8 @@ const OnScreenKeyboard = ({ value, onChange, onEnter, enterLabel = 'OK', onClose
   };
 
   const type = (ch) => {
-    onChange(value + (shift ? ch.toUpperCase() : ch));
-    setShiftOn(false);
+    emit(valueRef.current + (shift ? ch.toUpperCase() : ch));
+    if (shiftMode === 'once') setShiftMode('off');
   };
 
   return (
@@ -42,15 +53,21 @@ const OnScreenKeyboard = ({ value, onChange, onEnter, enterLabel = 'OK', onClose
       ))}
       <div className="osk__row">
         <button type="button" className={`osk__key osk__key--wide ${shift ? 'osk__key--on' : ''}`}
-          onPointerDown={(e) => press(e, () => setShiftOn((s) => !s))}>⇧ Aa</button>
+          onPointerDown={(e) => press(e, () => setShiftMode((m) => SHIFT_NEXT[m]))}>
+          {shiftMode === 'lock' ? '⇪ AA' : '⇧ Aa'}
+        </button>
+        {extraKeys.map((ch) => (
+          <button type="button" key={ch} className="osk__key"
+            onPointerDown={(e) => press(e, () => emit(valueRef.current + ch))}>{ch}</button>
+        ))}
         {onClose && (
           <button type="button" className="osk__key osk__key--wide"
             onPointerDown={(e) => press(e, onClose)}>Yopish</button>
         )}
         <button type="button" className="osk__key osk__key--space"
-          onPointerDown={(e) => press(e, () => onChange(value + ' '))}>bo'sh joy</button>
+          onPointerDown={(e) => press(e, () => emit(valueRef.current + ' '))}>bo'sh joy</button>
         <button type="button" className="osk__key osk__key--wide"
-          onPointerDown={(e) => press(e, () => onChange(value.slice(0, -1)))}>⌫</button>
+          onPointerDown={(e) => press(e, () => emit(valueRef.current.slice(0, -1)))}>⌫</button>
         {onEnter && (
           <button type="button" className="osk__key osk__key--wide osk__key--enter"
             onPointerDown={(e) => press(e, onEnter)}>{enterLabel}</button>

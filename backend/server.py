@@ -23,6 +23,7 @@ import face_cache
 import face_recognition
 import photo_upload
 import admin_auth
+import device_config
 import subprocess
 import receipt_printer
 
@@ -285,6 +286,9 @@ async def startup_event():
         measurement_queue.start_worker(interval=30)
     if photo_queue is not None:
         photo_queue.start_worker()
+    # Yuz tanish modelini oldindan yuklash — birinchi bemor kutmasin
+    if api_client is not None:
+        threading.Thread(target=face_recognition.warm_up, daemon=True).start()
 
 # --- ЭНДПОИНТЫ ---
 
@@ -396,10 +400,21 @@ def measure_weight_height():
 
 
 
+def _read_mlx(reg):
+    data = bus_temp.read_word_data(0x5a, reg)
+    if data & 0x8000:  # MLX90614 xato bayrog'i
+        raise IOError(f"MLX90614 xato bayrog'i (reg 0x{reg:02x})")
+    return (data * 0.02) - 273.15
+
+
 def read_object_temp():
     """MLX90614 obyekt harorati (°C). I2C xatosida istisno ko'taradi."""
-    data = bus_temp.read_word_data(0x5a, 0x07)
-    return (data * 0.02) - 273.15
+    return _read_mlx(0x07)
+
+
+def read_ambient_temp():
+    """MLX90614 datchikning o'z (xona) harorati (°C)."""
+    return _read_mlx(0x06)
 
 
 @app.get("/temperature")
@@ -407,42 +422,73 @@ def get_temperature():
     """Bitta joriy qiymat (diagnostika uchun). Sessiyaga yozilmaydi —
     bemor uchun o'lchov /temperature/measure orqali olinadi."""
     try:
-        return {"temperature": round(read_object_temp(), 2)}
+        return {"temperature": round(read_object_temp(), 2),
+                "ambient": round(read_ambient_temp(), 2)}
     except Exception:
         return {"temperature": 0}
 
 
+# MLX90614 peshona TERISI haroratini o'lchaydi (odatda 33-35 °C), tana
+# (ichki) harorati emas. Ilgari xom qiymat to'g'ridan-to'g'ri ko'rsatilardi
+# va peshona yaqinligi tekshirilmasdi — odam hali yaqinlashmasdan xona
+# yoki shift harorati (17-30 °C) "tana harorati" bo'lib chiqardi.
+#
+# Endi: 1) faqat peshona aniqlangan (obyekt >= TEMP_SKIN_MIN) o'qishlar
+# olinadi; 2) eng issiq (eng yaqin) o'qishlar o'rtachasi olinadi;
+# 3) teri -> tana tuzatmasi: tana = teri + K*(teri - xona) + OFFSET.
+# K va OFFSET haqiqiy termometr bilan solishtirib .env da sozlanadi.
 TEMP_SAMPLES = 10
-TEMP_INTERVAL = 0.3  # s, o'lchovlar orasida
+TEMP_INTERVAL = 0.2        # s, o'lchovlar orasida
+TEMP_WAIT_SECONDS = 8.0    # peshona yaqinlashishini kutish
+TEMP_SKIN_MIN = float(os.getenv("BODYTESTER_TEMP_SKIN_MIN", "30.0"))
+TEMP_K = float(os.getenv("BODYTESTER_TEMP_K", "0.2"))
+TEMP_OFFSET = float(os.getenv("BODYTESTER_TEMP_OFFSET", "0.0"))
+TEMP_BODY_RANGE = (34.0, 42.5)  # bundan tashqari — o'lchov noto'g'ri
+
+
+def skin_to_body(skin, ambient):
+    return skin + TEMP_K * max(0.0, skin - ambient) + TEMP_OFFSET
 
 
 @app.get("/temperature/measure")
 def measure_temperature():
-    """10 marta o'lchab, o'rtachasini qaytaradi va sessiyaga yozadi.
+    """Peshona yaqinlashishini kutib, TEMP_SAMPLES ta o'qish oladi va
+    tana haroratini hisoblab sessiyaga yozadi.
 
-    Xato o'qishlar (I2C xatosi, datchik diapazonidan tashqari qiymat)
-    tashlab yuboriladi; 30 urinishda 10 ta yaroqli qiymat yig'ilmasa — 503.
+    Peshona TEMP_WAIT_SECONDS ichida aniqlanmasa yoki natija
+    TEMP_BODY_RANGE dan tashqarida bo'lsa — 503 (frontend qayta urinadi).
     """
-    samples = []
-    attempts = 0
-    while len(samples) < TEMP_SAMPLES and attempts < TEMP_SAMPLES * 3:
-        attempts += 1
+    skins, ambients, raw = [], [], []
+    deadline = time.monotonic() + TEMP_WAIT_SECONDS + TEMP_SAMPLES * TEMP_INTERVAL
+    while len(skins) < TEMP_SAMPLES and time.monotonic() < deadline:
         try:
             t = read_object_temp()
-            if -40 < t < 125:  # MLX90614 o'lchash diapazoni
-                samples.append(t)
+            raw.append(round(t, 2))
+            if TEMP_SKIN_MIN <= t < 43:
+                skins.append(t)
+                ambients.append(read_ambient_temp())
         except Exception as e:
             log.warning("Harorat o'qilmadi: %s", e)
         time.sleep(TEMP_INTERVAL)
 
-    if len(samples) < TEMP_SAMPLES:
+    if len(skins) < TEMP_SAMPLES:
+        log.info("Harorat: peshona aniqlanmadi (xom: %s)", raw[-10:])
         return JSONResponse(status_code=503, content={
-            "detail": "Harorat datchigidan o'qib bo'lmadi", "samples": len(samples)})
+            "detail": "Peshona datchikka yaqin emas", "samples": len(skins)})
 
-    temp = round(statistics.mean(samples), 1)
+    top = sorted(skins)[len(skins) // 2:]          # eng issiq yarmi
+    skin = statistics.mean(top)
+    ambient = statistics.median(ambients)
+    temp = round(skin_to_body(skin, ambient), 1)
+    log.info("Harorat: teri %.2f, xona %.2f -> tana %.1f", skin, ambient, temp)
+    if not TEMP_BODY_RANGE[0] <= temp <= TEMP_BODY_RANGE[1]:
+        return JSONResponse(status_code=503, content={
+            "detail": "Harorat noto'g'ri o'lchandi", "temperature": temp})
+
     # BODYTESTER: yaroqliligi yuborishda tekshiriladi (20..45 °C)
     session.put("temperature_c", temp)
-    return {"temperature": temp, "samples": [round(s, 2) for s in samples]}
+    return {"temperature": temp, "skin": round(skin, 2), "ambient": round(ambient, 2),
+            "samples": [round(x, 2) for x in skins]}
 
 @app.get("/start-bp")
 def start_bp():
@@ -990,6 +1036,65 @@ def admin_status(x_admin_token: Optional[str] = Header(None)):
         "ip": ip,
         "uptime_min": int((time.time() - BOOT_TIME) / 60),
     }
+
+
+class DeviceConfigRequest(BaseModel):
+    serial: str
+    secret: Optional[str] = None   # bo'sh — joriy secret qoladi
+
+
+@app.get("/admin/device-config")
+def admin_device_config(x_admin_token: Optional[str] = Header(None)):
+    """Joriy seriya va secret'ning faqat boshi/oxiri (to'liq ko'rsatilmaydi)."""
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    env = device_config.read_env()
+    return {
+        "serial": env.get("BODYTESTER_SERIAL") or None,
+        "secret_hint": device_config.mask_secret(env.get("BODYTESTER_SECRET")),
+        "api_url": api_client.base_url if api_client else
+                   env.get("BODYTESTER_API_URL") or bt.DEFAULT_API_URL,
+        "measurements_pending": measurement_queue.pending() if measurement_queue else 0,
+        "photos_pending": photo_queue.pending() if photo_queue else 0,
+    }
+
+
+@app.post("/admin/device-config")
+def admin_set_device_config(req: DeviceConfigRequest, x_admin_token: Optional[str] = Header(None)):
+    """Seriya/secret'ni almashtiradi. Avval YANGI kalitlar bilan serverdan
+    token olib ko'riladi — olinmasa hech narsa saqlanmaydi. Saqlangach
+    backend qayta ishga tushadi (yangi kalitlar bilan)."""
+    denied = _admin_denied(x_admin_token)
+    if denied:
+        return denied
+    env = device_config.read_env()
+    serial = (req.serial or "").strip()
+    secret = (req.secret or "").strip() or env.get("BODYTESTER_SECRET", "")
+    err = device_config.validate(serial, secret)
+    if err:
+        return JSONResponse(status_code=400, content={"detail": err})
+    if serial == env.get("BODYTESTER_SERIAL") and secret == env.get("BODYTESTER_SECRET"):
+        return JSONResponse(status_code=400, content={"detail": "Hech narsa o'zgarmadi"})
+
+    url = env.get("BODYTESTER_API_URL") or bt.DEFAULT_API_URL
+    try:
+        bt.BodytesterClient(url, serial, secret, timeout=10)._get_token()
+    except Exception as e:
+        log.warning("Admin: yangi qurilma kalitlari tekshiruvdan o'tmadi (serial %s): %s", serial, e)
+        return JSONResponse(status_code=400, content={
+            "detail": f"Server yangi kalitlarni qabul qilmadi — saqlanmadi. ({e})"})
+
+    old_serial = env.get("BODYTESTER_SERIAL")
+    device_config.write_env({"BODYTESTER_SERIAL": serial, "BODYTESTER_SECRET": secret})
+    if serial != old_serial:
+        # Boshqa qurilma = boshqa klinika bo'lishi mumkin: eski bemorlar keshi
+        # ishlatilmasin, yangi kalit bilan serverdan qayta yuklanadi.
+        cache.clear()
+    log.info("Admin: qurilma kalitlari almashtirildi (serial %s -> %s)", old_serial, serial)
+    admin.logout(x_admin_token)
+    _later("systemctl", "--user", "restart", "bodytester-backend.service")
+    return {"status": "ok", "serial": serial}
 
 
 @app.post("/admin/tare")
