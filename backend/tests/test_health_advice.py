@@ -83,6 +83,17 @@ class Boundaries(unittest.TestCase):
             for sentence in item["short"]:
                 self.assertLessEqual(len(sentence), 32, sentence)
 
+    def test_greeting(self):
+        self.assertEqual(rp.greeting("Asadbek Urunov"), "Asadbek, sizning ko'rsatkichlaringiz:")
+        self.assertEqual(rp.greeting("  asadbek "), "Asadbek, sizning ko'rsatkichlaringiz:")
+        self.assertEqual(rp.greeting("Асадбек"), "Asadbek, sizning ko'rsatkichlaringiz:")
+        self.assertEqual(rp.greeting("Oʻtkir"), "O'tkir, sizning ko'rsatkichlaringiz:")
+        for empty in (None, "", "Mehmon", "guest"):
+            self.assertEqual(rp.greeting(empty), "Sizning ko'rsatkichlaringiz:")
+        body = rp.build_body({"weight": "70", "height": "175", "name": "Asadbek"})
+        self.assertIn(b"Asadbek, sizning", body)
+        self.assertTrue(all(b < 128 for b in body))
+
     def test_wrap(self):
         for line in h.wrap("a " * 50 + "x" * 70):
             self.assertLessEqual(len(line), 32)

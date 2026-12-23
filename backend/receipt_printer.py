@@ -163,6 +163,35 @@ def advice_block(values):
     return b"".join(out)
 
 
+_CYR = dict(zip("абвгдезийклмнопрстуфхцыэюяёжчшщъьўқғҳ",
+                ["a", "b", "v", "g", "d", "e", "z", "i", "y", "k", "l", "m", "n", "o", "p",
+                 "r", "s", "t", "u", "f", "x", "ts", "i", "e", "yu", "ya", "yo", "j", "ch",
+                 "sh", "sh", "'", "", "o'", "q", "g'", "h"]))
+
+
+def _latin(text):
+    """Printer faqat ASCII chiqaradi: o'zbek apostroflari va kirill harflari lotinga."""
+    out = []
+    for ch in text:
+        if ch in "\u02bb\u02bc\u2018\u2019`":
+            out.append("'")
+        elif ch.lower() in _CYR:
+            lat = _CYR[ch.lower()]
+            out.append(lat.capitalize() if ch.isupper() else lat)
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def greeting(name):
+    """'Asadbek Urunov' -> "Asadbek, sizning ko'rsatkichlaringiz:" (ism ixtiyoriy)."""
+    first = _latin(str(name or "")).strip().split()
+    first = first[0][:20].capitalize() if first else ""
+    if first.lower() in ("", "mehmon", "guest", "n/a"):
+        return "Sizning ko'rsatkichlaringiz:"
+    return f"{first}, sizning ko'rsatkichlaringiz:"
+
+
 def build_body(values, now=None):
     """Logosiz chek: sarlavha, sana, natijalar, (QR), kesish."""
     now = now or datetime.now()
@@ -181,7 +210,8 @@ def build_body(values, now=None):
         + ALIGN_CENTER + BOLD_ON + DOUBLE_ON + b"BODY TESTER\n" + DOUBLE_OFF + BOLD_OFF
         + now.strftime("%d.%m.%Y  %H:%M").encode() + b"\n"
         + LINE
-        + ALIGN_LEFT + body
+        + ALIGN_LEFT + BOLD_ON + _lines(greeting(values.get("name"))) + BOLD_OFF + GAP
+        + body
         + ALIGN_CENTER + LINE
         + advice_block(values)
         + (_qr(qr_text) + b"\n" if qr_text else b"")

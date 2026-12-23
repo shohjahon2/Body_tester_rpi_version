@@ -78,6 +78,7 @@ const Success = () => {
           : null,
         pulse,
         birth_date: birthDate || null,
+        name: userData.isGuest ? null : (userData.name || null),
       }),
     })
       .then(res => res.json())

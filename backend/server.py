@@ -937,6 +937,7 @@ class ReceiptRequest(BaseModel):
     blood_pressure: Optional[str] = None   # "121/81"
     pulse: Optional[str] = None
     birth_date: Optional[str] = None       # "YYYY-MM-DD" — tavsiya uchun
+    name: Optional[str] = None             # chek boshida murojaat uchun (mehmonda bo'sh)
 
 
 @app.post("/print-receipt")

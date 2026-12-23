@@ -41,7 +41,7 @@ wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.0 2>/dev/null || true
 
 while [ ! -f "$FLAG" ]; do
   prepare_profile
-  /usr/bin/chromium --kiosk --noerrdialogs --disable-session-crashed-bubble \
+  /usr/bin/chromium --kiosk --password-store=basic --noerrdialogs --disable-session-crashed-bubble \
     --disable-features=WebRtcPipeWireCamera,Translate --use-fake-ui-for-media-stream \
     --disable-pinch --overscroll-history-navigation=0 --autoplay-policy=no-user-gesture-required \
     --remote-debugging-port=9222 --user-data-dir="$PROFILE" \
