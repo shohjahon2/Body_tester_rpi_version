@@ -4,6 +4,7 @@ import '../styles/pages/_weight-height-measurement.scss';
 import {
   SHOW_RESULT_MS, goToNextMeasurement, scheduleRetryOrHome, failureStatus,
 } from '../utils/measurementFlow';
+import { playVoice, stopVoice } from '../utils/voice';
 
 const API_BASE_URL = 'http://localhost:8000';
 const PREPARE_SECONDS = 5;   // taroziga chiqib, qaddini rostlash uchun vaqt
@@ -15,6 +16,12 @@ const SAMPLE_MS = 400;       // backend: bo'y so'rovi 0.1 s + HW_INTERVAL 0.3 s
 // Datchiklar faqat shu sahifa so'raganda o'qiladi.
 const WeightHeightMeasurement = () => {
   const navigate = useNavigate();
+
+  // Jarayon ovozi: sahifa ochilishi bilan boshlanadi, taymerlar uni kutmaydi
+  useEffect(() => {
+    playVoice('weight-height');
+    return stopVoice;
+  }, []);
   const [phase, setPhase] = useState('prepare');
   const [countdown, setCountdown] = useState(PREPARE_SECONDS);
   const [progress, setProgress] = useState(0);

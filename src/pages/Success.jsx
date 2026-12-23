@@ -3,9 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { FaCheck } from 'react-icons/fa';
 import Button from '../components/Button';
 import '../styles/pages/_success.scss';
+import { playVoice, stopVoice } from '../utils/voice';
 
 const Success = () => {
   const navigate = useNavigate();
+
+  // Jarayon ovozi: sahifa ochilishi bilan boshlanadi, taymerlar uni kutmaydi
+  useEffect(() => {
+    playVoice('receipt');
+    return stopVoice;
+  }, []);
 
   useEffect(() => {
     // Collect all entered data
@@ -70,6 +77,7 @@ const Success = () => {
           ? `${bloodPressureSystolic}/${bloodPressureDiastolic}`
           : null,
         pulse,
+        birth_date: birthDate || null,
       }),
     })
       .then(res => res.json())
@@ -83,7 +91,7 @@ const Success = () => {
       fetch('http://localhost:8000/submit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ patient_id: Number(patientId) }),
+        body: JSON.stringify({ patient_id: Number(patientId), birth_date: birthDate || null }),
       })
         .then(res => res.json())
         .then(result => console.log('Backendga yuborish natijasi:', result))

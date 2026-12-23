@@ -1,9 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import '../styles/pages/_selection.scss';
+import { playVoice, stopVoice } from '../utils/voice';
 
 const Selection = () => {
   const navigate = useNavigate();
+
+  // Jarayon ovozi: sahifa ochilishi bilan boshlanadi, taymerlar uni kutmaydi
+  useEffect(() => {
+    playVoice('selection');
+    return stopVoice;
+  }, []);
   const [selectedCards, setSelectedCards] = useState([]);
 
   const cards = [

@@ -26,6 +26,7 @@ import admin_auth
 import device_config
 import subprocess
 import receipt_printer
+import health_advice
 
 
 def _load_dotenv():
@@ -612,6 +613,7 @@ def get_oxygen():
 class SubmitRequest(BaseModel):
     patient_id: int
     recommendation: Optional[str] = None
+    birth_date: Optional[str] = None      # "YYYY-MM-DD" — tavsiyada yosh hisobga olinadi
 
 
 class SavePhotoRequest(BaseModel):
@@ -891,6 +893,18 @@ def submit(req: SubmitRequest):
                             content={"detail": f"Backend sozlanmagan: {api_config_error}"})
 
     measurement, dropped = bt.build_measurement(session.snapshot(), req.recommendation)
+    auto_recommendation = False
+    if not measurement.get("recommendation"):
+        # Lokal tavsiya (health_advice — qoidalar jadvali, tarmoq/LLM yo'q)
+        text = health_advice.recommendation_text(health_advice.assess({
+            "weight": measurement.get("weight_kg"), "height": measurement.get("height_cm"),
+            "temperature": measurement.get("temperature_c"), "oxygen": measurement.get("spO2"),
+            "systolic": measurement.get("systolic_bp"), "diastolic": measurement.get("diastolic_bp"),
+            "pulse": measurement.get("heart_rate"),
+        }, birth_date=req.birth_date))
+        if text:
+            measurement["recommendation"] = text
+            auto_recommendation = True
 
     if not bt.has_vitals(measurement):
         return JSONResponse(status_code=400, content={
@@ -899,6 +913,12 @@ def submit(req: SubmitRequest):
         })
 
     status, detail = measurement_queue.submit(req.patient_id, measurement)
+    if status == bt.REJECTED and auto_recommendation:
+        # Avtomatik tavsiya sabab rad etilgan bo'lishi mumkin (masalan uzunlik) —
+        # o'lchov yo'qolmasin, tavsiyasiz qayta yuboramiz.
+        log.warning("O'lchov rad etildi (%s) — tavsiyasiz qayta yuborilmoqda", detail)
+        measurement.pop("recommendation", None)
+        status, detail = measurement_queue.submit(req.patient_id, measurement)
     body = {"status": status, "detail": detail,
             "measurement": measurement, "dropped": dropped}
 
@@ -916,6 +936,7 @@ class ReceiptRequest(BaseModel):
     oxygen: Optional[str] = None
     blood_pressure: Optional[str] = None   # "121/81"
     pulse: Optional[str] = None
+    birth_date: Optional[str] = None       # "YYYY-MM-DD" — tavsiya uchun
 
 
 @app.post("/print-receipt")
@@ -1039,8 +1060,10 @@ def admin_status(x_admin_token: Optional[str] = Header(None)):
 
 
 class DeviceConfigRequest(BaseModel):
-    serial: str
-    secret: Optional[str] = None   # bo'sh — joriy secret qoladi
+    # Hammasi ixtiyoriy: bo'sh qoldirilgani joriy qiymatida qoladi
+    serial: Optional[str] = None
+    secret: Optional[str] = None
+    api_url: Optional[str] = None   # Base URL; endpoint yo'llari o'zgarmaydi
 
 
 @app.get("/admin/device-config")
@@ -1053,8 +1076,7 @@ def admin_device_config(x_admin_token: Optional[str] = Header(None)):
     return {
         "serial": env.get("BODYTESTER_SERIAL") or None,
         "secret_hint": device_config.mask_secret(env.get("BODYTESTER_SECRET")),
-        "api_url": api_client.base_url if api_client else
-                   env.get("BODYTESTER_API_URL") or bt.DEFAULT_API_URL,
+        "api_url": (env.get("BODYTESTER_API_URL") or bt.DEFAULT_API_URL).rstrip("/"),
         "measurements_pending": measurement_queue.pending() if measurement_queue else 0,
         "photos_pending": photo_queue.pending() if photo_queue else 0,
     }
@@ -1069,15 +1091,21 @@ def admin_set_device_config(req: DeviceConfigRequest, x_admin_token: Optional[st
     if denied:
         return denied
     env = device_config.read_env()
-    serial = (req.serial or "").strip()
+    old_url = env.get("BODYTESTER_API_URL") or bt.DEFAULT_API_URL
+    serial = (req.serial or "").strip() or env.get("BODYTESTER_SERIAL", "")
     secret = (req.secret or "").strip() or env.get("BODYTESTER_SECRET", "")
+    url = old_url
+    if (req.api_url or "").strip():
+        url, err = device_config.normalize_url(req.api_url)
+        if err:
+            return JSONResponse(status_code=400, content={"detail": err})
     err = device_config.validate(serial, secret)
     if err:
         return JSONResponse(status_code=400, content={"detail": err})
-    if serial == env.get("BODYTESTER_SERIAL") and secret == env.get("BODYTESTER_SECRET"):
+    if (serial == env.get("BODYTESTER_SERIAL") and secret == env.get("BODYTESTER_SECRET")
+            and url == old_url.rstrip("/")):
         return JSONResponse(status_code=400, content={"detail": "Hech narsa o'zgarmadi"})
 
-    url = env.get("BODYTESTER_API_URL") or bt.DEFAULT_API_URL
     try:
         bt.BodytesterClient(url, serial, secret, timeout=10)._get_token()
     except Exception as e:
@@ -1086,15 +1114,17 @@ def admin_set_device_config(req: DeviceConfigRequest, x_admin_token: Optional[st
             "detail": f"Server yangi kalitlarni qabul qilmadi — saqlanmadi. ({e})"})
 
     old_serial = env.get("BODYTESTER_SERIAL")
-    device_config.write_env({"BODYTESTER_SERIAL": serial, "BODYTESTER_SECRET": secret})
-    if serial != old_serial:
-        # Boshqa qurilma = boshqa klinika bo'lishi mumkin: eski bemorlar keshi
-        # ishlatilmasin, yangi kalit bilan serverdan qayta yuklanadi.
+    device_config.write_env({"BODYTESTER_SERIAL": serial, "BODYTESTER_SECRET": secret,
+                             "BODYTESTER_API_URL": url})
+    if serial != old_serial or url != old_url.rstrip("/"):
+        # Boshqa qurilma yoki boshqa server = boshqa bemorlar: eski kesh
+        # ishlatilmasin, yangi kalit/server bilan qayta yuklanadi.
         cache.clear()
-    log.info("Admin: qurilma kalitlari almashtirildi (serial %s -> %s)", old_serial, serial)
+    log.info("Admin: qurilma sozlamalari almashtirildi (serial %s -> %s, server %s -> %s)",
+             old_serial, serial, old_url, url)
     admin.logout(x_admin_token)
     _later("systemctl", "--user", "restart", "bodytester-backend.service")
-    return {"status": "ok", "serial": serial}
+    return {"status": "ok", "serial": serial, "api_url": url}
 
 
 @app.post("/admin/tare")

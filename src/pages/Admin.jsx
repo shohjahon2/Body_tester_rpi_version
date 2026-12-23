@@ -28,7 +28,7 @@ const Admin = () => {
   const [pinForm, setPinForm] = useState({ old_pin: '', new_pin: '', repeat: '' });
   const [kbField, setKbField] = useState(null); // klaviatura qaysi maydonga yozadi
   const [device, setDevice] = useState(null);     // joriy seriya / secret (qisqartirilgan)
-  const [devForm, setDevForm] = useState({ serial: '', secret: '' });
+  const [devForm, setDevForm] = useState({ api_url: '', serial: '', secret: '' });
   const [showSecret, setShowSecret] = useState(false);
   const [devConfirm, setDevConfirm] = useState(false); // "Rostdan ham?" oynasi
   const [sheet, setSheet] = useState(null); // null | 'device' | 'pin' — klaviaturali to'liq ekran oynasi
@@ -154,7 +154,7 @@ const Admin = () => {
     setError('');
     setMessage('');
     setSheet(name);
-    setKbField(name === 'device' ? 'serial' : 'old_pin');
+    setKbField(name === 'device' ? 'api_url' : 'old_pin');
   };
   const closeSheet = () => {
     setSheet(null);
@@ -166,8 +166,8 @@ const Admin = () => {
     e?.preventDefault();
     setError('');
     setMessage('');
-    if (!devForm.serial.trim()) {
-      setError('Seriyani kiriting');
+    if (!devChanged) {
+      setError('Hech bo\'lmasa bitta maydonni to\'ldiring');
       return;
     }
     setDevConfirm(true);
@@ -180,9 +180,13 @@ const Admin = () => {
     setMessage('Server bilan tekshirilmoqda...');
     try {
       await call('/admin/device-config', {
-        body: { serial: devForm.serial.trim(), secret: devForm.secret.trim() || null },
+        body: {
+          api_url: devForm.api_url.trim() || null,
+          serial: devForm.serial.trim() || null,
+          secret: devForm.secret.trim() || null,
+        },
       });
-      setDevForm({ serial: '', secret: '' });
+      setDevForm({ api_url: '', serial: '', secret: '' });
       closeSheet();
       setMessage('Saqlandi. Dastur yangi kalitlar bilan qayta ishga tushmoqda...');
       setTimeout(() => window.location.assign('/'), 15000);
@@ -194,11 +198,16 @@ const Admin = () => {
     }
   };
 
+  const devChanged = Boolean(devForm.api_url.trim() || devForm.serial.trim() || devForm.secret.trim());
+  const newUrl = devForm.api_url.trim().replace(/\/+$/, '');
+  const newSerial = devForm.serial.trim();
+
   const kbValue = kbField in devForm ? devForm[kbField] : pinForm[kbField];
   const kbSet = (v) => (kbField in devForm
     ? setDevForm((f) => ({ ...f, [kbField]: v }))
     : setPinForm((f) => ({ ...f, [kbField]: v })));
   const kbEnter = () => {
+    if (kbField === 'api_url') return setKbField('serial');
     if (kbField === 'serial') return setKbField('secret');
     if (kbField === 'secret') return askDeviceChange();
     const order = ['old_pin', 'new_pin', 'repeat'];
@@ -299,8 +308,13 @@ const Admin = () => {
             {sheet === 'device' ? (
               <form className="admin__device-form" onSubmit={askDeviceChange}>
                 <p className="admin__subtitle">
-                  Hozir: seriya <b>{device?.serial || '—'}</b>, secret <b>{device?.secret_hint || '—'}</b>
+                  Hozir: server <b>{device?.api_url || '—'}</b> · seriya <b>{device?.serial || '—'}</b> · secret <b>{device?.secret_hint || '—'}</b>
+                  <br />Bo'sh qoldirilgan maydon o'zgarmaydi. Endpointlar o'sha-o'sha, faqat server manzili almashadi.
                 </p>
+                <input className={`admin__input admin__input--url ${kbField === 'api_url' ? 'admin__input--active' : ''}`} type="text" inputMode="none"
+                  autoComplete="off" spellCheck={false} placeholder="Yangi server manzili (Base URL), masalan https://server.uz/api"
+                  onFocus={() => setKbField('api_url')}
+                  value={devForm.api_url} onChange={(e) => setDevForm({ ...devForm, api_url: e.target.value })} />
                 <input className={`admin__input ${kbField === 'serial' ? 'admin__input--active' : ''}`} type="text" inputMode="none"
                   autoComplete="off" spellCheck={false} placeholder="Yangi seriya" onFocus={() => setKbField('serial')}
                   value={devForm.serial} onChange={(e) => setDevForm({ ...devForm, serial: e.target.value })} />
@@ -312,7 +326,7 @@ const Admin = () => {
                   <button type="button" className="admin__eye" onPointerDown={(e) => e.preventDefault()}
                     onClick={() => setShowSecret((v) => !v)}>{showSecret ? 'Yashir' : 'Ko\'rsat'}</button>
                 </div>
-                <button type="submit" className="admin__button" disabled={busy || !devForm.serial.trim()}>Almashtirish</button>
+                <button type="submit" className="admin__button" disabled={busy || !devChanged}>Almashtirish</button>
               </form>
             ) : (
               <form className="admin__pin-form" onSubmit={changePin}>
@@ -339,7 +353,7 @@ const Admin = () => {
                 onChange={kbSet}
                 onEnter={kbEnter}
                 enterLabel={kbEnterLabel}
-                extraKeys={kbField in devForm ? ['_'] : []}
+                extraKeys={kbField === 'api_url' ? [':', '/', '_'] : kbField in devForm ? ['_'] : []}
               />
             )}
           </div>
@@ -350,11 +364,18 @@ const Admin = () => {
         <div className="admin__modal">
           <div className="admin__modal-box">
             <h3>Rostdan ham almashtirasizmi?</h3>
-            <p>Seriya: <b>{device?.serial || '—'}</b> → <b>{devForm.serial.trim()}</b></p>
+            {newUrl && <p>Server: <b>{device?.api_url || '—'}</b> → <b>{newUrl}</b></p>}
+            {newSerial && <p>Seriya: <b>{device?.serial || '—'}</b> → <b>{newSerial}</b></p>}
             <p>Secret: <b>{devForm.secret.trim() ? 'yangisi kiritildi' : 'o\'zgarmaydi'}</b></p>
             <ul>
               <li>Avval server yangi kalitlarni tekshiradi — qabul qilmasa, hech narsa o'zgarmaydi.</li>
-              {devForm.serial.trim() !== device?.serial && <li>Yuz keshi tozalanadi va yangi qurilma nomidan qayta yuklanadi.</li>}
+              {newUrl && newUrl !== device?.api_url && (
+                <li className="admin__warn">Seriya va secret yangi serverga yuboriladi — faqat ishonchli serverga o'ting.</li>
+              )}
+              {newUrl.startsWith('http://') && <li className="admin__warn">Manzil https emas — ma'lumotlar shifrlanmasdan yuboriladi.</li>}
+              {((newSerial && newSerial !== device?.serial) || (newUrl && newUrl !== device?.api_url)) && (
+                <li>Yuz keshi tozalanadi va yangi serverdan / qurilma nomidan qayta yuklanadi.</li>
+              )}
               {(device?.measurements_pending > 0 || device?.photos_pending > 0) && (
                 <li className="admin__warn">
                   Yuborilmagan: {device.measurements_pending} ta o'lchov, {device.photos_pending} ta rasm — ular yangi kalit bilan yuboriladi.

@@ -5,6 +5,7 @@ import '../styles/pages/_blood-pressure-measurement.scss';
 import {
   SHOW_RESULT_MS, goToNextMeasurement, scheduleRetryOrHome, failureStatus,
 } from '../utils/measurementFlow';
+import { playVoice, stopVoice } from '../utils/voice';
 
 const API_BASE_URL = 'http://localhost:8000';
 const KIYDIM_DELAY_MS = 3000;       // "Kiydim" tugmasi shuncha vaqtdan keyin chiqadi
@@ -16,6 +17,12 @@ const ATTEMPT_TIMEOUT_MS = 120000;  // tonometr shu vaqtda natija bermasa — ur
 // o'lchaydi (manjeta taqilgan, "Kiydim" qayta so'ralmaydi), keyin bosh sahifa.
 const BloodPressureMeasurement = () => {
   const navigate = useNavigate();
+
+  // Jarayon ovozi: sahifa ochilishi bilan boshlanadi, taymerlar uni kutmaydi
+  useEffect(() => {
+    playVoice('blood-pressure');
+    return stopVoice;
+  }, []);
   const [phase, setPhase] = useState('wear');
   const [showKiydim, setShowKiydim] = useState(false);
   const [attempt, setAttempt] = useState(-1); // -1: hali "Kiydim" bosilmagan

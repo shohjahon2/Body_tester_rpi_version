@@ -37,6 +37,12 @@ class DeviceConfigTest(unittest.TestCase):
         self.assertIsNotNone(dc.validate("bt-001", "short"))
         self.assertIsNotNone(dc.validate("bt-001", "dsk_abc\nBODYTESTER_X=1"))
 
+    def test_normalize_url(self):
+        self.assertEqual(dc.normalize_url(" https://api.klinika.uz/api/ "), ("https://api.klinika.uz/api", None))
+        self.assertEqual(dc.normalize_url("http://192.168.1.10:8000/api")[0], "http://192.168.1.10:8000/api")
+        for bad in ("", "api.klinika.uz", "ftp://x.uz/api", "https://", "https://x.uz/api?a=1", "https://x .uz/api"):
+            self.assertIsNotNone(dc.normalize_url(bad)[1], bad)
+
     def test_mask(self):
         m = dc.mask_secret("dsk_ABCDEFGHIJKLMNOP1234")
         self.assertEqual(m, "dsk_…1234")

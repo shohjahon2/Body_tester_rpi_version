@@ -222,3 +222,8 @@
 .admin .admin__actions {
   grid-template-columns: repeat(3, 1fr);
 }
+
+.admin__device-form .admin__input--url {
+  grid-column: 1 / -1;
+}
+.admin__modal-box b { word-break: break-all; }

@@ -7,6 +7,7 @@ Secret hech qachon javobda yoki logda to'liq ko'rsatilmaydi.
 """
 import os
 import re
+from urllib.parse import urlsplit
 
 ENV_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
 
@@ -18,6 +19,21 @@ def mask_secret(secret):
     if not secret:
         return None
     return secret[:4] + "…" + secret[-4:] if len(secret) > 10 else "…"
+
+
+def normalize_url(url):
+    """Server manzili (Base URL) ni tekshiradi. Qaytaradi: (url, xato).
+    Endpointlar o'zgarmaydi — ularning yo'li (/clinic/...) shu manzilga
+    qo'shiladi, shuning uchun manzil odatda .../api bilan tugaydi."""
+    url = (url or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        parts = None
+    if (parts is None or parts.scheme not in ("https", "http") or not parts.hostname
+            or parts.query or parts.fragment or re.search(r"\s", url) or len(url) > 200):
+        return None, "Manzil noto'g'ri: masalan https://server.uz/api"
+    return url, None
 
 
 def validate(serial, secret):

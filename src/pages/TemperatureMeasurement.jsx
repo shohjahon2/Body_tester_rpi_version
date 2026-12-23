@@ -4,6 +4,7 @@ import '../styles/pages/_temperature-measurement.scss';
 import {
   SHOW_RESULT_MS, goToNextMeasurement, scheduleRetryOrHome, failureStatus,
 } from '../utils/measurementFlow';
+import { playVoice, stopVoice } from '../utils/voice';
 
 const API_BASE_URL = 'http://localhost:8000';
 const PREPARE_SECONDS = 5;   // peshonani datchikka tutish uchun vaqt
@@ -14,6 +15,12 @@ const SAMPLE_MS = 300;       // backend TEMP_INTERVAL bilan bir xil
 // Omadsiz bo'lsa: retrying (3 s dan keyin qayta) yoki 3-urinishdan keyin failed -> bosh sahifa
 const TemperatureMeasurement = () => {
   const navigate = useNavigate();
+
+  // Jarayon ovozi: sahifa ochilishi bilan boshlanadi, taymerlar uni kutmaydi
+  useEffect(() => {
+    playVoice('temperature');
+    return stopVoice;
+  }, []);
   const [phase, setPhase] = useState('prepare');
   const [countdown, setCountdown] = useState(PREPARE_SECONDS);
   const [progress, setProgress] = useState(0);

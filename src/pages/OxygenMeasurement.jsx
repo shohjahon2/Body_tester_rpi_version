@@ -4,6 +4,7 @@ import '../styles/pages/_oxygen-measurement.scss';
 import {
   SHOW_RESULT_MS, goToNextMeasurement, scheduleRetryOrHome, failureStatus,
 } from '../utils/measurementFlow';
+import { playVoice, stopVoice } from '../utils/voice';
 
 const API_BASE_URL = 'http://127.0.0.1:8000';
 const POLL_MS = 500;
@@ -14,6 +15,12 @@ const MAX_ERRORS_IN_ROW = 3;      // datchik ketma-ket shuncha xato bersa — ur
 // Omadsiz bo'lsa: 3 martagacha qayta, keyin bosh sahifa.
 const OxygenMeasurement = () => {
   const navigate = useNavigate();
+
+  // Jarayon ovozi: sahifa ochilishi bilan boshlanadi, taymerlar uni kutmaydi
+  useEffect(() => {
+    playVoice('oxygen');
+    return stopVoice;
+  }, []);
   const [phase, setPhase] = useState('waiting');
   const [oxygen, setOxygen] = useState('--');
   const [progress, setProgress] = useState(0);

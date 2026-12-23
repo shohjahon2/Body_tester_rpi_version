@@ -18,6 +18,7 @@ from datetime import datetime
 
 import serial
 
+import health_advice
 import receipt_logo
 
 PORT = os.getenv("RECEIPT_PRINTER_PORT", "/dev/ttyAMA4")
@@ -120,6 +121,48 @@ def result_lines(values):
     return out
 
 
+def advice_values(values):
+    """Chek so'rovidagi maydonlarni health_advice.assess() formatiga o'tkazadi."""
+    sys_bp = dia_bp = None
+    bp = str(values.get("blood_pressure") or "")
+    if "/" in bp:
+        sys_bp, _, dia_bp = bp.partition("/")
+    return {"weight": values.get("weight"), "height": values.get("height"),
+            "temperature": values.get("temperature"), "oxygen": values.get("oxygen"),
+            "systolic": sys_bp, "diastolic": dia_bp, "pulse": values.get("pulse")}
+
+
+def _ascii(text):
+    return text.encode("ascii", "replace")
+
+
+LINE_SPACING = b"\x1b3\x2a"   # ESC 3 n: qator oralig'i 42 nuqta (standart ~30) — o'qishga oson
+LINE_SPACING_DEFAULT = b"\x1b2"
+GAP = b"\x1bJ\x18"            # bo'limlar orasida qo'shimcha 24 nuqta bo'sh joy
+
+
+def _lines(text):
+    return b"".join(_ascii(l) + b"\n" for l in health_advice.wrap(text))
+
+
+def advice_block(values):
+    """Qisqa tavsiyalar: har ko'rsatkich — qalin sarlavha, har gap yangi qatordan."""
+    result = health_advice.assess(advice_values(values), birth_date=values.get("birth_date"))
+    if not result["items"]:
+        return b""
+    out = [ALIGN_CENTER, BOLD_ON, b"TAVSIYALAR\n", BOLD_OFF, ALIGN_LEFT, GAP]
+    for item in result["items"]:
+        head = (f"BMI {item['value']}: {item['cat']}" if item["key"] == "bmi"
+                else f"{item['name']}: {item['cat']}")
+        out += [BOLD_ON, _lines(head), BOLD_OFF]
+        out += [_lines(sentence) for sentence in item["short"]]
+        out.append(GAP)
+    out += [BOLD_ON, _lines(health_advice.OVERALL_SHORT[result["level"]]), BOLD_OFF,
+            _lines(health_advice.DISCLAIMER_SHORT),
+            ALIGN_CENTER, LINE]
+    return b"".join(out)
+
+
 def build_body(values, now=None):
     """Logosiz chek: sarlavha, sana, natijalar, (QR), kesish."""
     now = now or datetime.now()
@@ -134,15 +177,16 @@ def build_body(values, now=None):
     qr_text = os.getenv("RECEIPT_QR_TEXT")
 
     return (
-        ESC_INIT + _heat(*HEAT_TEXT)
+        ESC_INIT + _heat(*HEAT_TEXT) + LINE_SPACING
         + ALIGN_CENTER + BOLD_ON + DOUBLE_ON + b"BODY TESTER\n" + DOUBLE_OFF + BOLD_OFF
         + now.strftime("%d.%m.%Y  %H:%M").encode() + b"\n"
         + LINE
         + ALIGN_LEFT + body
         + ALIGN_CENTER + LINE
+        + advice_block(values)
         + (_qr(qr_text) + b"\n" if qr_text else b"")
         + b"Salomat bo'ling!\n"
-        + b"\n\n\n\n"
+        + LINE_SPACING_DEFAULT + b"\n\n\n\n"
         + CUT
     )
 

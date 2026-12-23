@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import Button from '../components/Button';
 import '../styles/pages/_age-input.scss';
+import { playVoice, stopVoice } from '../utils/voice';
 
 // Kiosk API: yosh serverga yuborilmaydi — u tug'ilgan sanadan serverning
 // o'zi hisoblaydi. Shuning uchun ANIQ sana olinadi, ISO 8601 ko'rinishida
@@ -25,6 +26,12 @@ const daysInMonth = (y, m) => new Date(y, m + 1, 0).getDate();
 
 const AgeInput = () => {
   const navigate = useNavigate();
+
+  // Jarayon ovozi: sahifa ochilishi bilan boshlanadi, taymerlar uni kutmaydi
+  useEffect(() => {
+    playVoice('age');
+    return stopVoice;
+  }, []);
   const today = new Date();
   const maxYear = today.getFullYear();
   const minYear = maxYear - MAX_AGE;
